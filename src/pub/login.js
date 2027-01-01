@@ -4,18 +4,18 @@ import React from 'react';
 import {withRouter} from 'react-router-dom';
 import Pure_component from '/www/util/pub/pure_component.js';
 import {Typeahead} from 'react-bootstrap-typeahead';
-import ajax from '../../util/ajax.js';
 import etask from '../../util/etask.js';
 import setdb from '../../util/setdb.js';
 import zurl from '../../util/url.js';
 import {Loader, Logo, with_www_api} from './common.js';
 import {get_location_port} from './util.js';
+import {main as Api} from './api.js';
 import {T} from './common/i18n.js';
 import './css/login.less';
 
 const token_err_msg = {
-    'bad token': 'Invalid token',
-    'token expired': 'Expired token. A new token has been sent',
+    'bad_token': 'Invalid token',
+    'token_expired': 'Expired token. A new token has been sent',
     default: 'Something went wrong'
 };
 
@@ -78,25 +78,21 @@ const Login = withRouter(class Login extends Pure_component {
             });
             this.on('finally', ()=>_this.setState({loading: false}));
             _this.setState({loading: true});
-            const res = yield ajax.json({
-                url: '/api/creds_user',
-                method: 'POST',
-                data: creds,
-                timeout: 60000,
-            });
+            const res = yield Api.json.post('creds_user', creds,
+                {timeout: 60000});
             if (res.error)
             {
                 _this.setState({
                     customer: null,
-                    user_account_ids: null,
+                    user_customer_ids: null,
                     customer_selected: false,
                     error_message: res.error.message||'Something went wrong',
                 });
             }
-            else if (res.account_ids || res.ask_two_step)
+            else if (res.customer_ids || res.ask_two_step)
             {
                 _this.setState({
-                    user_account_ids: res.account_ids,
+                    user_customer_ids: res.customer_ids,
                     error_message: '',
                     two_step: res.ask_two_step,
                 });
@@ -109,16 +105,15 @@ const Login = withRouter(class Login extends Pure_component {
         const _this = this;
         this.etask(function*(){
             _this.setState({loading: true});
-            const res = yield ajax.json({
-                url: '/api/creds_user',
-                method: 'POST',
-                data: {two_step_token},
-                no_throw: true,
-            });
+            const creds = {two_step_token,
+                two_step_pending: !_this.state.two_step_verified};
+            if (_this.token)
+                creds.token = _this.token;
+            const res = yield Api.json.post('creds_user', creds, {safe: true});
             if (res && res.error)
             {
                 _this.setState({loading: false, error_message:
-                    token_err_msg[res.message]||token_err_msg.default});
+                    token_err_msg[res.error.message]||token_err_msg.default});
             }
             else
                 _this.setState({two_step_verified: true}, _this.get_in);
@@ -132,28 +127,27 @@ const Login = withRouter(class Login extends Pure_component {
             });
             const ets = [];
             ets.push(etask(function*_get_settings(){
-                const settings = yield ajax.json({url: '/api/settings'});
+                const settings = yield Api.json.get('settings');
                 setdb.set('head.settings', settings);
             }));
             ets.push(etask(function*_get_consts(){
-                const consts = yield ajax.json({url: '/api/consts'});
+                const consts = yield Api.json.get('consts');
                 setdb.set('head.consts', consts);
             }));
             const curr_locations = setdb.get('head.locations');
             if (!curr_locations || !curr_locations.shared_countries)
             {
                 ets.push(etask(function*_get_locations(){
-                    const locations = yield ajax.json(
-                        {url: '/api/all_locations'});
+                    const locations = yield Api.json.get('all_locations');
                     setdb.set('head.locations', locations);
                 }));
             }
             ets.push(etask(function*_get_zones(){
-                const zones = yield ajax.json({url: '/api/zones'});
+                const zones = yield Api.json.get('zones');
                 setdb.set('ws.zones', zones);
             }));
             ets.push(etask(function*_get_proxies_running(){
-                const proxies = yield ajax.json({url: '/api/proxies_running'});
+                const proxies = yield Api.json.get('proxies_running');
                 setdb.set('head.proxies_running', proxies);
             }));
             yield etask.all(ets);
@@ -172,7 +166,7 @@ const Login = withRouter(class Login extends Pure_component {
           <Header/>
           <Form
             save_user={this.save_user}
-            user_account_ids={this.state.user_account_ids}
+            user_customer_ids={this.state.user_customer_ids}
             customer_selected={this.state.customer_selected}
             two_step={this.state.two_step}
             password={this.state.password}
@@ -256,10 +250,10 @@ const Form = props=>{
             +'//'+l.hostname+':'+get_location_port()+'?api_version=3');
         window.location = href;
     };
-    if (props.user_account_ids && !props.customer_selected)
+    if (props.user_customer_ids && !props.customer_selected)
     {
         return <Customers_form
-          user_account_ids={props.user_account_ids}
+          user_customer_ids={props.user_customer_ids}
           select_final_customer={props.select_final_customer}
           select_customer={props.select_customer}
         />;
@@ -284,7 +278,8 @@ const Form = props=>{
 };
 
 const filter_by = (option, props)=>{
-    return option.id.includes(props.text)||option.cname.includes(props.text);
+    return option.id && option.id.includes(props.text)
+        || option.cname && option.cname.includes(props.text);
 };
 
 class Customers_form extends Pure_component {
@@ -294,7 +289,7 @@ class Customers_form extends Pure_component {
         this.props.select_customer(e&&e[0]);
     };
     render(){
-        const opt = this.props.user_account_ids
+        const opt = this.props.user_customer_ids
             .map(e=>({id: e[0], cname: e[1]}));
         return <div className="row customers_form">
           <div className="warning choose_customer">

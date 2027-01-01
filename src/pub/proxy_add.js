@@ -1,12 +1,11 @@
 // LICENSE_CODE ZON ISC
 'use strict'; /*jslint react:true, es6:true*/
 import etask from '../../util/etask.js';
-import ajax from '../../util/ajax.js';
 import setdb from '../../util/setdb.js';
 import React from 'react';
 import $ from 'jquery';
 import classnames from 'classnames';
-import {Loader, Warnings, Code, Preset_description,
+import {Loader, Warnings, Code, Preset_description, Copy_icon,
     with_www_api} from './common.js';
 import {Nav_tabs, Nav_tab} from './common/nav_tabs.js';
 import {report_exception} from './util.js';
@@ -19,7 +18,8 @@ import Tooltip from './common/tooltip.js';
 import {Textarea, Select_zone} from './common/controls.js';
 import Zone_description from './common/zone_desc.js';
 import {Modal} from './common/modals.js';
-import {T} from './common/i18n.js';
+import {T, t} from './common/i18n.js';
+import {main as Api} from './api.js';
 import {Instructions, Li} from '/www/util/pub/bullets.js';
 import './css/proxy_add.less';
 
@@ -77,22 +77,10 @@ const Proxy_add = withRouter(class Proxy_add extends Pure_component {
                 yield report_exception(e, 'proxy_add.Proxy_add.persist');
                 _this.setState({show_loader: false});
             }));
-            const proxies = yield ajax.json({url: '/api/proxies_running'});
-            let port = 24000;
-            proxies.forEach(p=>{
-                if (p.port>=port)
-                    port = p.port+1;
-            });
-            form.port = port;
-            const raw_resp = yield window.fetch('/api/proxies', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({proxy: form}),
-            });
-            const resp = yield raw_resp.json();
+            const resp = yield Api.json.post('proxies', {proxy: form});
             if (resp.errors)
                 return resp;
-            return {port};
+            return {port: resp.data.port};
         });
     };
     save = (opt={})=>{
@@ -103,6 +91,8 @@ const Proxy_add = withRouter(class Proxy_add extends Pure_component {
             }));
             this.finally(()=>{
                 _this.setState({show_loader: false});
+                if (resp && resp.port && !resp.errors)
+                    _this.next_step();
             });
             _this.setState({show_loader: true});
             const resp = yield _this.persist();
@@ -115,9 +105,8 @@ const Proxy_add = withRouter(class Proxy_add extends Pure_component {
                 _this.setState({created_port: resp.port});
             if (!resp.errors)
             {
-                const proxies = yield ajax.json({url: '/api/proxies_running'});
+                const proxies = yield Api.json.get('proxies_running');
                 setdb.set('head.proxies_running', proxies);
-                _this.next_step();
             }
         });
     };
@@ -148,11 +137,10 @@ const Proxy_add = withRouter(class Proxy_add extends Pure_component {
                   <Instructions>
                     <Li>
                       <Step curr_step={this.state.step} step={0}
-                        title="Network">
+                        title={t('Network')}>
                         <Note>
-                          Choose the network type first. You can configure your
-                          proxy port to work with the Luminati network or you
-                          can use any external vendor
+                          <T>Select your prefered network: Bright Data or an
+                          external vendor?</T>
                         </Note>
                         <Nav_tabs_wrapper set_tab={this.set_tab}
                           cur_tab={this.state.cur_tab}/>
@@ -167,17 +155,16 @@ const Proxy_add = withRouter(class Proxy_add extends Pure_component {
                           <Ext_proxy
                             parse_error={this.state.parse_error}
                             ips_list={this.state.ips_list}
-                            on_field_change={this.field_changed}/>
+                            on_field_change={this.field_changed}
+                            zagent={zagent}/>
                         }
                       </Step>
                     </Li>
                     <Li>
                       <Step curr_step={this.state.step} step={1}
-                        title="Configuration">
+                        title={t('Configuration')}>
                         <Note>
-                          How do you want to use this proxy? Choose between
-                          connecting from the browser or the scraper. The main
-                          difference is in the IP rotation.
+                          <T>Using this proxy with a browser or a scraper?</T>
                         </Note>
                         <Nav_tabs set_tab={this.field_changed('preset')}
                           cur_tab={this.state.preset}>
@@ -192,7 +179,7 @@ const Proxy_add = withRouter(class Proxy_add extends Pure_component {
                     </Li>
                     <Li>
                       <Step curr_step={this.state.step} step={2}
-                        title="Example">
+                        title={t('Example')}>
                         <Created_port
                           port={this.state.created_port}
                           lpm_token={lpm_token.split('|')[0]}
@@ -219,44 +206,49 @@ const Step = ({title, step, curr_step, children})=>{
         fadeIn: step==curr_step,
     });
     return <div>
-          <div className="step_title">{title}</div>
-          <div className={classes}>{children}</div>
-        </div>;
+      <div className="step_title">{title}</div>
+      <div className={classes}>{children}</div>
+    </div>;
 };
 
 const Created_port = ({port, hostname, lpm_token})=>{
     const to_copy = instructions.code(port, lpm_token, hostname).shell;
     const code = prism.highlight(to_copy, prism.languages.clike);
     return <div className="howto">
-          <Note>
-            Congratulation! You just created a port {port}.
-          </Note>
+      <Note>
+        <div className="created_port_number">
           <div>
-            <Note>
-              You can start using the port by running the following command:
-            </Note>
-            <div className="well instructions_well">
-              <pre>
-                <Code>
-                  <div dangerouslySetInnerHTML={{__html: code}}/>
-                </Code>
-              </pre>
-            </div>
+          <T>Congrats!!! You've created a new port</T>: {port}
           </div>
-        </div>;
+          <Copy_icon text={port} />
+        </div>
+      </Note>
+      <div>
+        <Note>
+          <T>Start using the port by running the following command</T>:
+        </Note>
+        <div className="well instructions_well">
+          <pre>
+            <Code>
+              <div dangerouslySetInnerHTML={{__html: code}}/>
+            </Code>
+          </pre>
+        </div>
+      </div>
+    </div>;
 };
 
 class Ext_proxy extends Pure_component {
     state = {consts: {}};
     json_example = '[\'1.1.1.2\', \'my_username:my_password@1.2.3.4:8888\']';
-    placeholder = 'List of IPs to the external proxies in the following '
-        +'format: [username:password@]ip[:port]';
+    placeholder = 'List the IPs for the external proxies that you\'d like to '
+        +'connect to.\nUse format: [username:password@]ip[:port]';
     componentDidMount(){
         this.setdb_on('head.consts', ({consts})=>
             consts && this.setState({consts}));
     }
     on_change_list = val=>{
-        const {on_field_change} = this.props;
+        const {on_field_change, zagent} = this.props;
         const {consts: {MAX_EXT_PROXIES}} = this.state;
         on_field_change('ips_list')(val);
         try {
@@ -265,7 +257,8 @@ class Ext_proxy extends Pure_component {
                 throw {message: 'Proxies list has to be an array'};
             if (!parsed.length)
                 throw {message: 'Proxies list array can not be empty'};
-            if (MAX_EXT_PROXIES!==undefined && parsed.length>MAX_EXT_PROXIES)
+            if (zagent && MAX_EXT_PROXIES!==undefined &&
+                parsed.length>MAX_EXT_PROXIES)
             {
                 throw {message: `Maximum external proxies size is `
                     +MAX_EXT_PROXIES};
@@ -287,10 +280,10 @@ class Ext_proxy extends Pure_component {
     render(){
         return <div className="ext_proxy">
           <Textarea rows={6} val={this.props.ips_list}
-            placeholder={this.placeholder}
+            placeholder={t(this.placeholder)}
             on_change_wrapper={this.on_change_list}/>
           <div className="json_example">
-            <strong>Example: </strong>{this.json_example}
+            <strong><T>Example</T>: </strong>{this.json_example}
           </div>
           <div className="json_error">{this.props.parse_error}</div>
         </div>;
@@ -301,59 +294,60 @@ const Lum_proxy = with_www_api(props=>{
     const {zone, def_zone, on_field_change} = props;
     const zone_tip = `Zone that will be used by this proxy port`;
     return <div className="lum_proxy">
-          <Field icon_class="zone_icon" title="Zone">
-            <Select_zone val={zone} tooltip={zone_tip}
-              on_change_wrapper={on_field_change('zone')}/>
-          </Field>
-          <Preview title={zone||def_zone}>
-            <Zone_description zone_name={zone}/>
-            <a className="link" href={`${props.www_api}/cp/zones`}
-              target="_blank" rel="noopener noreferrer"><T>Edit zone</T></a>
-          </Preview>
-        </div>;
+      <Field icon_class="zone_icon" title="Zone">
+        <Select_zone val={zone} tooltip={zone_tip}
+          on_change_wrapper={on_field_change('zone')}/>
+      </Field>
+      <Preview title={zone||def_zone}>
+        <Zone_description zone_name={zone}/>
+        <a className="link" href={`${props.www_api}/cp/zones`}
+          target="_blank" rel="noopener noreferrer"><T>Edit zone</T></a>
+      </Preview>
+    </div>;
 });
 
 const Preset_nav_tab = ({id, ...props})=>{
     const preset = presets.get(id);
-    return <Nav_tab title={preset.new_title} id={id}
-      tooltip={preset.subtitle} {...props}/>;
+    return <Nav_tab
+      title={preset.new_title}
+      id={id}
+      {...props}
+    />;
 };
 
 const Preview = ({title, children})=>{
     return <div className="preview">
-          <div className="header">{title}</div>
-          {children}
-        </div>;
+      <div className="header">{title}</div>
+      {children}
+    </div>;
 };
 
 const Nav_tabs_wrapper = ({set_tab, cur_tab})=>
     <Nav_tabs set_tab={set_tab} cur_tab={cur_tab}>
-      <Nav_tab title="Luminati" id="proxy_lum"
-        tooltip="Proxy port using your Luminati account"/>
+      <Nav_tab title="Bright Data" id="proxy_lum"
+        tooltip="Proxy port using your Bright Data account"/>
       <Nav_tab title="External" id="proxy_ext"
         tooltip="Proxy port configured with external IP and credentials"/>
     </Nav_tabs>;
 
 const Field = props=>
-    <T>{t=>
-      <div className="field">
-        <div className="field_header">
-          <div className={classnames('icon', props.icon_class)}/>
-          <h4>{t(props.title)}:</h4>
-        </div>
-        {props.children ||
-          <Tooltip title={t(props.tooltip)}>
-            <select onChange={e=>props.on_change(e.target.value)}
-              value={props.val}>
-              {props.options.map((o, i)=>
-                <option key={i} value={o.value}>
-                  {props.i18n ? t(o.key) : o.key}
-                </option>)}
-            </select>
-          </Tooltip>
-        }
+    <div className="field">
+      <div className="field_header">
+        <div className={classnames('icon', props.icon_class)}/>
+        <h4>{t(props.title)}:</h4>
       </div>
-    }</T>;
+      {props.children ||
+        <Tooltip title={t(props.tooltip)}>
+          <select onChange={e=>props.on_change(e.target.value)}
+            value={props.val}>
+            {props.options.map((o, i)=>
+              <option key={i} value={o.value}>
+                {props.i18n ? t(o.key) : o.key}
+              </option>)}
+          </select>
+        </Tooltip>
+      }
+    </div>;
 
 const Footer = props=>{
     const btn_labels = ['Next', 'Create proxy port', 'Close'];
@@ -369,10 +363,10 @@ const Footer = props=>{
     const classes = classnames('btn', 'btn_lpm', 'btn_lpm_primary',
         {disabled: props.disabled});
     return <div className="footer">
-          <button onClick={btn_clicked} className={classes}>
-            {btn_labels[props.step]}
-          </button>
-        </div>;
+      <button onClick={btn_clicked} className={classes}>
+        <T>{btn_labels[props.step]}</T>
+      </button>
+    </div>;
 };
 
 export default Proxy_add;

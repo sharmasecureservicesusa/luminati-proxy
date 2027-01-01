@@ -2,23 +2,27 @@
 'use strict'; /*jslint react:true, es6:true*/
 import React from 'react';
 import $ from 'jquery';
-import _ from 'lodash';
+import _ from 'lodash4';
 import moment from 'moment-timezone';
 import Pure_component from '/www/util/pub/pure_component.js';
 import setdb from '../../../util/setdb.js';
 import zcountry from '../../../util/country.js';
+import ztz from '../../../util/tz.js';
 import {qw} from '../../../util/string.js';
-import {Config, Tab_context} from './common.js';
-import {Remove_icon, Field_row_raw, Warning, Note} from '../common.js';
-import {formatted_user_agents, is_local} from '../util.js';
-import Tooltip from '../common/tooltip.js';
-import {Select_multiple} from '../common/controls.js';
 import {T} from '../common/i18n.js';
+import {Select_multiple} from '../common/controls.js';
+import {Remove_icon, Field_row_raw, Warning, Note} from '../common.js';
+import user_agents from '/www/util/pub/user_agent_gen.json';
+import {is_local} from '../util.js';
+import ws from '../ws.js';
+import {main as Api} from '../api.js';
+import Tooltip from '../common/tooltip.js';
+import {Config, Tab_context} from './common.js';
 
 const timezone_opt = [
     {key: 'Disabled (default)', value: ''},
     {key: 'Automatic', value: 'auto'},
-    ...Object.entries(zcountry.timezone||{}).map(([code, timezone])=>({
+    ...Object.entries(ztz.timezone||{}).map(([code, timezone])=>({
         key: `${zcountry.list[code]||timezone} `
             +`(GMT${moment.tz(timezone).format('Z')})`,
         value: timezone,
@@ -91,11 +95,11 @@ export default class Browser extends Pure_component {
     open_browser = e=>{
         e.stopPropagation();
         const _this = this;
+        ws.post_event('Browser Click');
         this.etask(function*(){
-            const url = `/api/browser/${_this.state.form.port}`;
-            const res = yield window.fetch(url);
-            if (res.status==206)
-                $('#fetching_chrome_modal').modal();
+            const res = yield Api.get(`browser/${_this.state.form.port}`);
+            if ((res||'').includes('Fetching'))
+                $('#fetching_chrome_modal').modal('show');
         });
     };
     render(){
@@ -103,13 +107,14 @@ export default class Browser extends Pure_component {
             return null;
         const {ssl} = this.state.form;
         const {zagent} = this.state.settings;
+        const tab = zagent ? 'headers' : 'browser';
         const def_ssl = this.state.defaults.ssl;
         const ssl_analyzing_enabled = ssl || ssl!==false && def_ssl;
         const is_unblocker = this.get_curr_plan().type=='unblocker';
         const headers_are_set = this.state.headers.some(h=>
             !_.isEqual(h, this.first_header));
         return <div className="browser">
-          <Warning text={
+          {!zagent && <Warning text={
             <div className="warning_container">
               <span>
                 These options are applied <strong>ONLY</strong> when using a
@@ -133,8 +138,8 @@ export default class Browser extends Pure_component {
                 }</T>
               }
             </div>
-          }/>
-          <Tab_context.Provider value="browser">
+          }/>}
+          <Tab_context.Provider value={tab}>
             <Field_row_raw inner_class_name="headers">
               <div className="desc">
                 <T>{t=><Tooltip title={t('Custom headers')}>
@@ -162,12 +167,12 @@ export default class Browser extends Pure_component {
                 }
               </div>
             </Field_row_raw>
-            <Config type="select" id="timezone" data={timezone_opt}
-              disabled={zagent}/>
-            <Config type="select" id="resolution" data={resolution_opt}
-              disabled={zagent}/>
-            <Config type="select" id="webrtc" data={webrtc_opt}
-              disabled={zagent}/>
+            {!zagent && <Config type="select" id="timezone" data={timezone_opt}
+              disabled={zagent}/>}
+            {!zagent && <Config type="select" id="resolution"
+              data={resolution_opt} disabled={zagent}/>}
+            {!zagent && <Config type="select" id="webrtc" data={webrtc_opt}
+              disabled={zagent}/>}
             {is_unblocker && <Config id="ua" type="yes_no"/>}
           </Tab_context.Provider>
         </div>;
@@ -222,7 +227,7 @@ const headers = {
     'user-agent': [
         {label: 'Random (desktop)', value: 'random_desktop'},
         {label: 'Random (mobile)', value: 'random_mobile'},
-        ...formatted_user_agents,
+        ...user_agents,
     ],
     'accept': [
         '*/*',

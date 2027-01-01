@@ -1,7 +1,9 @@
 // LICENSE_CODE ZON ISC
-'use strict'; /*zlint node*/
-require('./config.js');
+'use strict'; /*jslint node:true es9:true*/
+const assert = require('assert');
 const fs = require('fs');
+const os = require('os');
+require('./config.js');
 const string = require('./string.js');
 const zerr = require('./zerr.js');
 const file = require('./file.js');
@@ -9,34 +11,16 @@ const etask = require('./etask.js');
 const efile = require('./efile.js');
 const array = require('./array.js');
 const zutil = require('./util.js');
-const assert = require('assert');
 const cli = require('./cli.js');
 const exec = require('./exec.js');
-const os = require('os');
 const E = exports;
 const env = process.env, qw = string.qw, KB = 1024, MB = KB*KB;
-var ffi_napi;
-try { ffi_napi = require('ffi-napi'); } catch(e){}
-const libc = ffi_napi && !file.is_darwin ? ffi_napi.Library('libc',
-    {fallocate: ['int', ['int', 'int', 'long', 'long']]}) : undefined;
+let fallocate;
+try { fallocate = require('fallocate-uint32'); } catch(e){}
 const BIN_IP = '/bin/ip';
+const PROC_DIR = env.PROC_DIR||'/proc';
 
 var distro_release;
-var procfs_fmt = {
-    cpu: qw`cpu user nice system idle iowait irq softirq steal guest
-        guest_nice`,
-    pstat: qw`pid tcomm state ppid pgrp sid tty_nr tty_pgrp flags min_flt
-        cmin_flt maj_flt cmaj_flt utime stime cutime cstime priority nice
-        num_threads it_real_value start_time vsize rss rsslim start_code
-        end_code start_stack esp eip pending blocked sigign sigcatch notused
-        notused notused exit_signal task_cpu rt_priority policy blkio_ticks
-        gtime cgtime start_data end_data start_brk arg_start arg_end env_start
-        env_end exit_code`,
-    filenr: qw`open unused max`,
-    diskstats: qw`major minor reads reads_merged reads_sector reads_ms writes
-        writes_merged writes_sector writes_ms io_current io_ms io_weighted_ms`,
-};
-
 let cyg_readdir = dir=>
     file.is_win ? exec.get_lines(`ls -1 ${dir}`) : file.readdir(dir);
 let cyg_read_lines = path=>
@@ -44,14 +28,23 @@ let cyg_read_lines = path=>
 let cyg_read = path=>file.is_win ?
     exec.get(`cat ${path}`, {out: 'stdout', stdio: 'pipe'}) : file.read(path);
 
-// XXX vadim: all procfs-related funcs should use this and not magic numbers
-function read_procfs_line(filepath, type){
-    var str;
-    if (!(str = cyg_read(filepath)))
-        return;
-    var res = {}, parts = str.split(/ +/);
-    procfs_fmt[type].forEach((name, idx)=>res[name] = parts[idx]||0);
-    return res;
+function parse_stat(file_path){
+    const ll = file.read_lines_e(file_path), data = {};
+    for (let i = 0; i<ll.length; i += 2)
+    {
+        const counters = ll[i].split(' ');
+        const values = ll[i+1].split(' ');
+        if (counters[0]!=values[0])
+            throw new Error(`Can't parse ${file_path} lines ${i}, ${i+1}`);
+        const ext_name = string.to_snake_case(counters[0].slice(0, -1));
+        data[ext_name] = {};
+        for (let j = 1; j<values.length; j++)
+        {
+            data[ext_name][string.to_snake_case(counters[j])] =
+                parseInt(values[j], 10);
+        }
+    }
+    return data;
 }
 
 // on some machines the lines are in a different order
@@ -81,9 +74,9 @@ E.meminfo_parse = function(info){
 E.meminfo = function(){
     if (file.is_darwin)
         return {memtotal: os.totalmem(), memfree_all: os.freemem()};
-    var info = cyg_read('/proc/meminfo');
+    var info = cyg_read(`${PROC_DIR}/meminfo`);
     var mem = E.meminfo_parse(info);
-    mem.buffers = mem.buffers||0; // openvz does not always have Buffers
+    mem.buffers = mem.buffers||0;
     mem.cached = mem.cached||0; // cygwin does not have Cached
     mem.memfree_all = mem.memfree_all||mem.memfree+mem.buffers+mem.cached;
     return mem;
@@ -153,13 +146,13 @@ E.is_release = function(releases, no_cache){
 };
 
 E.fallocate = function(fd, len, offset, mode){
-    if (libc.fallocate(fd, mode||0, offset||0, len)!=0)
+    let ret = fallocate(fd, mode||0, offset||0, len);
+    if (ret)
     {
-        let errno = ffi_napi.errno();
-        if (errno==95) // EOPNOTSUPP
+        if (ret == -95) // EOPNOTSUPP
             fs.ftruncateSync(fd, len);
         else
-            throw new Error(`fallocate failed: ${errno}`);
+            throw new Error(`fallocate failed: ${ret}`);
     }
 };
 
@@ -173,14 +166,13 @@ E.swapon = function(){
             return;
         cli.exec_rt_e('mkswap '+swapfile);
     }
-    // XXX sergey: some openvz does not support swapon, ignore it
     cli.exec_rt('swapon '+swapfile);
 };
 E.swapoff = function(){ cli.exec_rt('swapoff '+swapfile); };
 E.swap_usage = function(){
     if (file.is_darwin)
         return {count: 0, usage: 0};
-    let swaps = cyg_read_lines('/proc/swaps').slice(1);
+    let swaps = cyg_read_lines(`${PROC_DIR}/swaps`).slice(1);
     let ret = {count: swaps.length, usage: 0};
     if (!swaps.length)
         return ret;
@@ -240,7 +232,7 @@ E.cpus = function(){
             cpus.all[item] = cpus.reduce((p, c)=>p+c[item], 0)/res.length;
         return cpus;
     }
-    var ll = cyg_read_lines('/proc/stat');
+    var ll = cyg_read_lines(`${PROC_DIR}/stat`);
     ll.forEach(l=>{
         if (!/^cpu\d* /.test(l))
             return;
@@ -265,8 +257,8 @@ E.cpu_threads = function(){
     };
     E.ps().forEach(pid=>{
         if (file.is_win)
-            return read_stat('/proc', pid);
-        let taskdir = `/proc/${pid}/task`;
+            return read_stat(PROC_DIR, pid);
+        let taskdir = `${PROC_DIR}/${pid}/task`;
         cyg_readdir(taskdir).forEach(tid=>read_stat(taskdir, tid));
     });
     return res;
@@ -282,8 +274,47 @@ E.cpu_threads_usage = function(){
     return res;
 };
 
+E.get_cpu_procs_stats = ()=>{
+    let res = {};
+    let read_proc_stat = pid=>{
+        let stat_str;
+        if (!(stat_str = file.read(`${PROC_DIR}/${pid}/stat`)))
+            return;
+        let cmdline;
+        if (!(cmdline = file.read(`${PROC_DIR}/${pid}/cmdline`)))
+            return;
+        let st_parts = stat_str.split(' ');
+        res[pid] = {
+            time: +st_parts[13]+(+st_parts[14]), // utime+stime
+            cmdline,
+        };
+    };
+    E.ps().forEach(pid=>read_proc_stat(pid));
+    return res;
+};
+
+E.cpu_procs_prev = {};
+E.calc_cpu_procs_usage = total_per_cpu=>{
+    const cur = E.get_cpu_procs_stats();
+    let res = [];
+    for (let pid in cur)
+    {
+        let time_diff = cur[pid].time-E.cpu_procs_prev[pid]?.time||0;
+        let usage = time_diff / total_per_cpu;
+        res.push({
+            pid,
+            /* eslint-disable-next-line no-control-regex */
+            cmdline: cur[pid].cmdline.replace(/\x00/g, ' '),
+            usage,
+            time_diff,
+        });
+    }
+    E.cpu_procs_prev = cur;
+    return res;
+};
+
 E.cpus_prev = [null, null];
-E.cpu_usage = function(cpus_curr, cpus_prev){
+let calc_cpu_usage = function(cpus_curr, cpus_prev){
     var p = cpus_prev||E.cpus_prev;
     cpus_curr = cpus_curr||E.cpus();
     var zero = {all: 0, single: 0};
@@ -304,12 +335,24 @@ E.cpu_usage = function(cpus_curr, cpus_prev){
         p[1] = p[0];
         p[0] = cpus_curr;
     }
-    const total_per_cpu = d.all.total/d.length;
-    const threads = E.cpu_threads_usage();
-    return {all: d.all.busy_ratio,
+    return {
+        all: d.all.busy_ratio,
         single: Math.max.apply(null, d.map(e=>e.busy_ratio)),
-        thread_single: Math.max.apply(null, threads.map(x=>x/total_per_cpu)),
-        diff: d};
+        diff: d,
+    };
+};
+E.cpu_usage = function(cpus_curr, cpus_prev){
+    let ret = calc_cpu_usage(cpus_curr, cpus_prev);
+    if (!ret.diff)
+        return ret;
+    let threads = E.cpu_threads_usage();
+    let total_per_cpu = ret.diff.all.total/ret.diff.length;
+    let thread_single = Math.max.apply(null, threads.map(x=>x/total_per_cpu));
+    let procs = E.calc_cpu_procs_usage(total_per_cpu);
+    return Object.assign(ret, {thread_single, procs});
+};
+E.cpu_usage_all = function(cpus_curr, cpus_prev){
+    return calc_cpu_usage(cpus_curr, cpus_prev).all;
 };
 if (!file.is_darwin)
     E.cpu_usage(); // init
@@ -324,6 +367,49 @@ E.iface_list = ()=>{
         return match && match[1].replace(/@\w+$/, '');
     }).filter(i=>i);
 };
+
+E.ip_link_info = (name='')=>{
+    const cmd = `${BIN_IP} -j -d link show ${name}`.trim();
+    let res = null, links;
+    try {
+        links = cli.exec_get_lines(cmd);
+        res = JSON.parse(links);
+    } catch(e){
+        zerr(`ip_link_show '${cmd}' res:${links}, ${zerr.e2s(e)}`);
+    }
+    return res;
+};
+
+class Local_route {
+    has_ip(ip, iface){
+        const cmd = [BIN_IP, '-4', '-j', 'route', 'show', 'type', 'local',
+            ip, 'dev', iface, 'table', 'local'];
+        return etask(function*(){
+            const out = yield exec.sys(cmd, {out: 'stdout'});
+            let routes = [];
+            try { routes = JSON.parse(out||'[]'); }
+            catch(e){
+                zerr(`ip_route_show '${cmd.join(' ')}' res:${out}, `+
+                    `${zerr.e2s(e)}`);
+            }
+            return !!routes.length;
+        });
+    }
+    add_ip(ip, iface){
+        const _this = this;
+        const cmd = [BIN_IP, '-4', 'route', 'add', 'local', ip,
+            'dev', iface, 'table', 'local'];
+        return etask(function*(){
+            const res = yield exec.sys(cmd, {stdall: true});
+            if (!res.retval)
+                return {ok: true};
+            if (yield _this.has_ip(ip, iface))
+                return {ok: true};
+            return {ok: false, err: res.stderr||res.stdall||'unknown error'};
+        });
+    }
+}
+E.Local_route = Local_route;
 
 E.eth_dev = ()=>{
     let is_ether = ifname=>/^(bond|en|wl|eth)/.test(ifname);
@@ -374,6 +460,26 @@ function set_net_dev(){
     }
 }
 
+let os_net_dev_stats = (net_dev, ifname, stats)=>{
+    let res = {};
+    for (var i in stats)
+    {
+        try {
+            res[stats[i]+ifname] = +file.read_e(
+                '/sys/class/net/'+net_dev+'/statistics/'+stats[i]);
+        } catch(e){}
+    }
+    return res;
+};
+let ena_net_dev_stats = net_dev=>{
+    return exec.get_lines(`ethtool -S ${net_dev} | grep allowance`)
+        .reduce((acc, r)=>{
+            let line = string.trim(r);
+            let vals = line.split(': ');
+            acc[`${vals[0]}`] = +vals[1];
+            return acc;
+        }, {});
+};
 E.net_dev_stats = function(net_dev, opt={}){
     var o = {};
     if (!E.net_dev)
@@ -383,19 +489,19 @@ E.net_dev_stats = function(net_dev, opt={}){
         return;
     net_dev.forEach((dev, index)=>{
         var ifname = index ? '_'+dev : '';
-        var stats = ['rx_bytes', 'tx_bytes'];
+        o = {...o, ...os_net_dev_stats(dev, ifname, ['rx_bytes', 'tx_bytes'])};
         if (opt.err_stat)
         {
-            stats.push('rx_packets', 'tx_packets', 'rx_errors', 'rx_dropped',
-                'rx_fifo_errors', 'rx_frame_errors', 'tx_errors', 'tx_dropped',
-                'tx_fifo_errors', 'tx_carrier_errors', 'collisions');
+            o = {...o, ...os_net_dev_stats(dev, ifname, qw`rx_packets
+                tx_packets rx_errors rx_dropped rx_fifo_errors rx_frame_errors
+                tx_errors tx_dropped tx_fifo_errors tx_carrier_errors
+                collisions`)};
         }
-        for (var i in stats)
+        if (opt.ena_stat)
         {
-            try {
-                o[stats[i]+ifname] = +file.read_e(
-                    '/sys/class/net/'+dev+'/statistics/'+stats[i]);
-            } catch(e){}
+            let ena = ena_net_dev_stats(dev);
+            if (Object.keys(ena).length)
+                o = {...o, ena};
         }
     });
     return o;
@@ -406,7 +512,7 @@ function beancounter_value(value){
 
 E.beancounters = function(){
     try {
-        var info = file.read_lines_e('/proc/user_beancounters')
+        var info = file.read_lines_e(`${PROC_DIR}/user_beancounters`)
         .slice(2).map(line=>line.slice(12).split(/[^\w]+/g));
         var data = {total_failcnt: 0};
         info.forEach(line=>{
@@ -415,7 +521,7 @@ E.beancounters = function(){
                     maxheld: +line[2],
                     barrier: beancounter_value(line[3]),
                     limit: beancounter_value(line[4]),
-                    failcnt: +line[5]
+                    failcnt: +line[5],
             };
             data.total_failcnt += +line[5];
         });
@@ -436,16 +542,23 @@ E.TCP = { // net/tcp_states.h
     10: 'LISTEN',
     11: 'CLOSING',
 };
+E.UNIX = { // include/linux/net.h enum socket_state
+    1: 'UNCONNECTED',
+    2: 'CONNECTING',
+    3: 'CONNECTED',
+    4: 'DISCONNECTING',
+};
+E.UNIX_LISTEN_FLAG = 0x10000; // include/linux/net.h __SO_ACCEPTCON
 E.sockets_count = proto=>etask(function*(){
     let line_idx = -1, v = {total: 0, lo: 0, ext: 0, err: 0};
     zutil.forEach(E.TCP, id=>v[id] = 0);
-    yield efile.read_line_cb_e('/proc/net/'+proto, conn=>{
+    yield efile.read_line_cb_e(`${PROC_DIR}/net/${proto}`, conn=>{
         line_idx++;
         if (!conn || !line_idx)
             return;
         let start;
         if ((start = conn.indexOf(':'))==-1)
-            return void(v.err++);
+            return void (v.err++);
         v.total++;
         if (conn.substr(start+2, 8)=='0100007F')
             v.lo++;
@@ -458,31 +571,66 @@ E.sockets_count = proto=>etask(function*(){
     return v;
 });
 
-E.tcp_stats = ()=>{
-    let ll = file.read_lines_e('/proc/net/snmp'), i = 0;
-    for (; i<ll.length && !ll[i].startsWith('Tcp'); i++);
-    if (i<ll.length-1)
-    {
-        let l = ll[i+1].split(/\s+/);
-        return {in_segs: +l[10], out_segs: +l[11], retrans_segs: +l[12],
-            in_errs: +l[13], in_csum_errs: +l[15]};
-    }
+E.snmp_stat = ()=>parse_stat(`${PROC_DIR}/net/snmp`);
+E.netstat = ()=>parse_stat(`${PROC_DIR}/net/netstat`);
+E.softirq = ()=>{
+    const ll = file.read_lines_e(`${PROC_DIR}/net/softnet_stat`);
+    const cols = ['processed', 'dropped', 'time_squeeze', 'cpu_collision',
+        'received_rps', 'flow_limit_count'];
+    const res = {};
+    ll.forEach(line=>{
+        const arr = line.split(' ');
+        const len = Math.min(arr.length, cols.length);
+        for (let i = 0; i < len; i++)
+            res[cols[i]] = (res[cols[i]]||0)+parseInt(arr[i], 16);
+    });
+    return res;
 };
 
-E.udp_stats = ()=>{
-    let ll = file.read_lines_e('/proc/net/snmp'), i = 0;
-    for (; i<ll.length && !ll[i].startsWith('Udp'); i++);
-    if (i<ll.length-1)
+let last_snmp_tcp_stat;
+E.tcp_retrans_percent = curr_snmp_stat=>{
+    const snmp_stat = curr_snmp_stat || E.snmp_stat();
+    const {retrans_segs, out_segs} = snmp_stat.tcp;
+    if (!last_snmp_tcp_stat || last_snmp_tcp_stat.out_segs >= out_segs ||
+        last_snmp_tcp_stat.retrans_segs >= retrans_segs)
     {
-        let l = ll[i+1].split(/\s+/);
-        return {in_datagrams: +l[1], no_ports: +l[2], in_errors: +l[3],
-            out_datagrams: +l[4], rcvbuf_errors: +l[5], sndbuf_errors: +l[6],
-            in_csum_errors: +l[7]};
+        last_snmp_tcp_stat = snmp_stat.tcp;
+        return 0;
     }
+    let percent = (retrans_segs-last_snmp_tcp_stat.retrans_segs)/
+        (out_segs-last_snmp_tcp_stat.out_segs)*100;
+    if (percent > 100)
+        percent = 100;
+    last_snmp_tcp_stat = snmp_stat.tcp;
+    return percent;
+};
+
+E.sockstat = ()=>{
+    let res = {};
+    file.read_lines(`${PROC_DIR}/net/sockstat`)?.forEach(s=>{
+        let [prefix, ...fields] = s.split(' ');
+        if (!prefix.endsWith(':'))
+            return;
+        prefix = prefix.slice(0, -1).toLowerCase();
+        res[prefix] = {};
+        for (let i=0; i<fields.length; i+=2)
+        {
+            let k = fields[i];
+            let v = parseInt(fields[i+1]);
+            res[prefix][k] = v;
+        }
+    });
+    let limits;
+    if (limits = file.read_line(`${PROC_DIR}/sys/net/ipv4/tcp_mem`))
+    {
+        let [low, pressure, high] = limits.split(/[ \t]+/);
+        res.limits = {low: +low, pressure: +pressure, high: +high};
+    }
+    return res;
 };
 
 E.vmstat = function(){
-    var vmstat = file.read_lines_e('/proc/vmstat');
+    var vmstat = file.read_lines_e(`${PROC_DIR}/vmstat`);
     var ret = {};
     for (var i=0; i<vmstat.length; i++)
     {
@@ -549,7 +697,7 @@ E.diskstats_sys = function(dev, inflight){
 E.diskstats = function(){
     // https://www.kernel.org/doc/Documentation/iostats.txt
     let diskstats;
-    if (!(diskstats = cyg_read_lines('/proc/diskstats')))
+    if (!(diskstats = cyg_read_lines(`${PROC_DIR}/diskstats`)))
         return;
     let ret = {};
     for (let i=0; i<diskstats.length; i++)
@@ -612,7 +760,7 @@ E.node = function(){
 };
 
 E.ps = function(){
-    return cyg_readdir('/proc').filter(p=>/^\d+$/.test(p)).map(p=>+p)
+    return cyg_readdir(PROC_DIR).filter(p=>/^\d+$/.test(p)).map(p=>+p)
     .sort((a, b)=>a-b);
 };
 
@@ -625,7 +773,7 @@ E.fd_use = opt=>etask(function*(){
     if (!pids.length)
         return res;
     let calc = (o, m)=>o<0 ? 0 : 100*o/m;
-    let ln = file.read_line('/proc/sys/fs/file-nr').split('\t');
+    let ln = file.read_line(`${PROC_DIR}/sys/fs/file-nr`).split('\t');
     if (ln.length==3)
     {
         res.glob.open = +ln[0];
@@ -635,20 +783,25 @@ E.fd_use = opt=>etask(function*(){
     for (let pid of pids)
     {
         pid = ''+pid;
-        let dir = `/proc/${pid}/fd`;
+        let dir = `${PROC_DIR}/${pid}/fd`;
         let open = yield efile.readdir(dir);
         let nopen = efile.error ? -1 : open.length;
-        let ln_re = cyg_read('/proc/'+pid+'/limits'), nmax = -1, m;
+        let ln_re = cyg_read(`${PROC_DIR}/${pid}/limits`), nmax = -1, m;
         if (m = /Max open files\s+([0-9]+)/g.exec(ln_re))
             nmax = +m[1];
         if (!nmax)
+            continue;
+        // Unclear state. /proc/<pid>/limits show 1 for max open files instead
+        // of default 1024. The problem process always 'sshd' and opened ssh
+        // session exists.
+        if (nmax==1 && nopen>nmax)
             continue;
         let use = calc(nopen, nmax);
         if (res.use<use)
         {
             res.use = use;
             res.pid = +pid;
-            let status = cyg_read(`/proc/${pid}/status`);
+            let status = cyg_read(`${PROC_DIR}/${pid}/status`);
             if (m = /^Name:\t(.*)/.exec(status))
                 res.name = m[1];
         }
@@ -687,6 +840,13 @@ const parse_pid_stat = stat=>{
     return {pid: +res[1], name: res[2], rss: +(fields[21]||0)*PAGESIZE};
 };
 
-const proc_mem = pid=>parse_pid_stat(cyg_read('/proc/'+pid+'/stat'));
+const proc_mem = pid=>parse_pid_stat(cyg_read(`${PROC_DIR}/${pid}/stat`));
 
 E.ps_mem = ()=>E.ps().map(p=>proc_mem(p));
+
+E.conntrack = function(){
+    const count = +cyg_read(
+        `${PROC_DIR}/sys/net/netfilter/nf_conntrack_count`);
+    const max = +cyg_read(`${PROC_DIR}/sys/net/netfilter/nf_conntrack_max`);
+    return {count, max, use: Math.round(count*100/max)};
+};

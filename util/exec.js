@@ -1,12 +1,12 @@
 // LICENSE_CODE ZON
 'use strict'; /*jslint node:true*/
 require('./config.js');
+const child_process = require('child_process');
+const fs = require('fs');
 const etask = require('./etask.js');
 const file = require('./file.js');
 const string = require('./string.js');
 const array = require('./array.js');
-const child_process = require('child_process');
-const fs = require('fs');
 const E = exports;
 const assign = Object.assign;
 
@@ -35,7 +35,7 @@ E.get_cmd = (cmd, opt)=>{
     let args = array.copy(array.to_array(cmd));
     // XXX vladimir: rm process.zon from hutil
     if (opt.node && process.zon && process.zon.main)
-        throw 'Unable to spawn node process from embedded Node';
+        throw new Error('Unable to spawn node process from embedded Node');
     let command = opt.cmd_shell ? `"${args.shift()}"` :
         opt.shell ? '/bin/bash' : opt.node ? process.argv[0] : args.shift();
     command = file.normalize(command);
@@ -51,7 +51,17 @@ E.get_cmd = (cmd, opt)=>{
 };
 E.get_env = opt=>{
     if (!opt.opt||!opt.opt.env)
-        return process.env;
+    {
+        if (!opt.opt||!opt.opt.remove_env)
+            return process.env;
+        let cur_env = {};
+        for (let k of Object.keys(process.env)
+            .filter(r=>!opt.opt.remove_env.includes(r)))
+        {
+            cur_env[k] = process.env[k];
+        }
+        return cur_env;
+    }
     if (!opt.node)
         return opt.opt.env;
     let nave_env = {};
@@ -86,9 +96,7 @@ E.get_redir = (input, piped, ipc)=>{
             if (/^\/dev\/pipe$/.test(dst))
                 dst += src; // remember src fd
             if (!/^\/dev\/(null|pipe)/.test(dst)) // real file
-            {
                 fds.push(dst = fs.openSync(dst, redir_modes[match[2]]));
-            }
         }
         outputs[src] = dst;
     }
@@ -122,6 +130,8 @@ function unshift_pipe(stdio, data){
 }
 function handle_stdio(child, redir, logger){
     let io_names = ['stdin', 'stdout', 'stderr'];
+    if (!child || !child.stdio)
+        return;
     child.stdio.forEach((stdio, i)=>{
         if (i<1||!stdio)
            return;
@@ -132,13 +142,12 @@ function handle_stdio(child, redir, logger){
 }
 function close_fds(child, fds){
     fds.forEach(fs.closeSync);
-    if (!child)
+    if (!child || !child.stdio)
         return;
-    child.stdio.forEach(stdio=>{
-        if (stdio)
-            stdio.destroy();
-    });
+    child.stdio.forEach(stdio=>stdio && stdio.destroy());
 }
+
+let cmd_log = (log_str, ...args)=>log_str ? [log_str] : args;
 
 // XXX vladimir: check about platforms other than x86/arm from signal(7)
 const sigstring_int = {
@@ -181,11 +190,18 @@ const sigstring_int = {
     SIGWINCH: 28,
     SIGUNUSED: 31,
 };
+E.to_unix_status = (code, signal, error)=>{
+    if (error)
+        return -257;
+    return signal
+        ? -(sigstring_int[signal]||258)
+        : code&0xff;
+};
 E.sys = (cmd, opt)=>etask(function*exec(){
     opt = E.process_opt(opt||{});
     // XXX vladimir: rm process.zon from hutil
     if (opt.fork && process.zon && process.zon.main)
-        throw 'Unable to spawn node process from embedded Node';
+        throw new Error('Unable to spawn node process from embedded Node');
     cmd = E.get_cmd(cmd, opt);
     let status = {signal: 0, code: 0};
     let log = {stdout: '', stderr: '', stdall: ''};
@@ -194,7 +210,10 @@ E.sys = (cmd, opt)=>etask(function*exec(){
     let redir_str = opt.redir||'';
     this.info.cmd = ()=>cmd.cmd+' '+cmd.argv.join(' ')+redir_str;
     if (opt.verbose)
-        console.log(cmd.cmd, cmd.argv.join(' '), redir_str);
+    {
+        console.log(
+            ...cmd_log(opt.cmd_log, cmd.cmd, cmd.argv.join(' '), redir_str));
+    }
     let redir = E.get_redir(redir_str, opt.piped, opt.fork);
     let opts = assign({stdio: redir.stdio, cwd: opt.cwd}, opt.opt);
     this.finally(()=>{
@@ -229,12 +248,16 @@ E.sys = (cmd, opt)=>etask(function*exec(){
         this.child_process = child;
     // Process stdio redirection
     let logger = (name, data)=>{
+        if (opt.log)
+        {
+            opt.log(data, name);
+            if (opt.no_buf)
+                return;
+        }
         if (opt[name])
             log[name] += data;
         if (opt.stdall)
             log.stdall += data;
-        if (opt.log)
-            opt.log(data, name);
     };
     handle_stdio(child, redir.pipes, logger);
     if (opt.stdin&&child.stdio[0])
@@ -250,9 +273,8 @@ E.sys = (cmd, opt)=>etask(function*exec(){
     let rv = error ? -1 : status.code;
     let ret = {stdout: log.stdout, stderr: log.stderr, stdall: log.stdall,
         signal: status.signal, retval: rv&0xff, error: error,
-        status_code: status.code};
-    ret.unix = error ? -257 :
-        ret.signal ? -(sigstring_int[ret.signal]||258) : ret.retval;
+        status_code: status.code,
+        unix: E.to_unix_status(status.code, status.signal, error)};
     return opt.out=='retval' ? ret.retval :
         opt.out=='unix' ? ret.unix :
         opt.out=='stdout' ? ret.stdout :
@@ -265,7 +287,7 @@ E.sys_sync = (cmd, opt)=>{
     opt = E.process_opt(opt||{});
     cmd = E.get_cmd(cmd, opt);
     if (opt.verbose)
-        console.log(cmd.cmd, cmd.argv.join(' '));
+        console.log(...cmd_log(opt.cmd_log, cmd.cmd, cmd.argv.join(' ')));
     let redir = E.get_redir_sync(opt.redir, opt.stdio);
     let opts = assign({stdio: redir.stdio, cwd: opt.cwd}, opt.opt);
     opts.env = E.get_env(opt);
@@ -277,9 +299,8 @@ E.sys_sync = (cmd, opt)=>{
     let stderr = (child.stderr||'').toString();
     let ret = {stdout: stdout, stderr: stderr, stdall: stdout+stderr,
         signal: child.signal, retval: rv&0xff, error: child.error,
-        status_code: child.status};
-    ret.unix = ret.error ? -257 :
-        ret.signal ? -(sigstring_int[ret.signal]||258) : ret.retval;
+        status_code: child.status,
+        unix: E.to_unix_status(child.status, child.signal, child.error)};
     return opt.out=='retval' ? ret.retval :
         opt.out=='unix' ? ret.unix :
         opt.out=='stdout' ? stdout :
@@ -305,17 +326,20 @@ E.which = bin=>{
 
 E.get = (cmd, opt)=>{
     opt = assign(Array.isArray(cmd) ? {} :
-         {shell: true, stdio: 'inherit'}, opt);
+        {shell: true, stdio: 'inherit'}, opt);
     if (opt.dry_run)
     {
         if (opt.verbose)
-            console.log(array.to_array(cmd).join(' '));
+        {
+            console.log(
+                ...cmd_log(opt.cmd_log, array.to_array(cmd).join(' ')));
+        }
         return;
     }
     return E.sys_sync(cmd, opt);
 };
 E.get_lines = (cmd, opt)=>{
-     let ret = E.get(cmd, assign({out: 'stdout', stdio: 'pipe'}, opt));
-     return string.split_crlf(ret);
+    let ret = E.get(cmd, assign({out: 'stdout', stdio: 'pipe'}, opt));
+    return string.split_crlf(ret);
 };
 E.get_line = (cmd, opt)=>E.get_lines(cmd, opt)[0];

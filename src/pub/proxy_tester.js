@@ -5,17 +5,19 @@ import Pure_component from '/www/util/pub/pure_component.js';
 import $ from 'jquery';
 import classnames from 'classnames';
 import {withRouter} from 'react-router-dom';
-import ajax from '../../util/ajax.js';
 import date from '../../util/date.js';
 import {Loader, Warnings, with_proxy_ports, Add_icon, No_zones,
     Remove_icon} from './common.js';
 import {Input} from './common/controls.js';
-import {Preview} from './har/viewer.js';
+import {Preview, Pane_headers} from '/www/util/pub/har.js';
+import {Pane_response, Pane_preview, Pane_timing} from './har_viewer.js';
 import Proxy_blank from './proxy_blank.js';
 import Tooltip from './common/tooltip.js';
 import {Modal} from './common/modals.js';
 import {T} from './common/i18n.js';
 import {report_exception} from './util.js';
+import ws from './ws.js';
+import {main as Api} from './api.js';
 import './css/proxy_tester.less';
 const {SEC} = date.ms;
 
@@ -24,13 +26,22 @@ export default class Proxy_tester extends Pure_component {
     update_response = response=>this.setState({response});
     clear_response = ()=>this.setState({response: undefined});
     render(){
+        const panes = [
+            Pane_headers,
+            Pane_preview,
+            Pane_response,
+            Pane_timing,
+        ];
         return <div className="proxy_tester vbox">
           <Request update_response={this.update_response}
             no_labels={this.props.no_labels}
             port={this.props.port}
             hide_port={!!this.props.port}
+            test_event={this.props.test_event}
           />
-          <Preview cur_preview={this.state.response}
+          <Preview
+            panes={panes}
+            cur_preview={this.state.response}
             close={this.clear_response}
           />
         </div>;
@@ -43,7 +54,7 @@ class Request extends Pure_component {
     state = {
         headers: [this.first_header],
         max_idx: 0,
-        params: {url: 'http://lumtest.com/myip.json'},
+        params: {url: 'http://geo.brdtest.com/mygeo.json'},
         show_loader: false,
         lock: false,
     };
@@ -96,7 +107,9 @@ class Request extends Pure_component {
     };
     go = ()=>{
         const port = this.state.params.port||this.props.def_port;
-        const url = '/api/test/'+port;
+        if (this.props.test_event)
+            ws.post_event(this.props.test_event, {port});
+        const url = 'test/'+port;
         const data = {
             headers: this.state.headers.reduce((acc, el)=>{
                 if (!el.header)
@@ -112,12 +125,11 @@ class Request extends Pure_component {
                 yield report_exception(e, 'proxy_tester.Request.go');
             }));
             this.on('finally', ()=>_this.setState({show_loader: false}));
-            const resp = yield ajax.json({method: 'POST', url, data,
-                timeout: 120*SEC});
+            const resp = yield Api.json.post(url, data, {timeout: 120*SEC});
             if (resp.error)
             {
                 _this.setState({warnings: [{msg: resp.error}]});
-                $('#warnings_modal').modal();
+                $('#warnings_modal').modal('show');
             }
             else
                 _this.props.update_response(resp);

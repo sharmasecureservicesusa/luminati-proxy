@@ -17,6 +17,9 @@ import {Modal} from './common/modals.js';
 import {T} from './common/i18n.js';
 import {Language} from './common/i18n.js';
 import {with_www_api} from './common.js';
+import {Theme_nav} from './theme.js';
+import ws from './ws.js';
+import {main as Api} from './api.js';
 import './css/nav.less';
 
 class Nav extends Pure_component {
@@ -33,7 +36,7 @@ class Nav extends Pure_component {
           <Nav_top/>
           <Nav_left zagent={this.state.settings.zagent}
             lock={this.state.lock}/>
-          <Report_bug_modal/>
+          <Report_bug_modal username={this.state.settings.username}/>
           <Upgrade_downgrade_modal action='upgrade'/>
           <Upgrade_downgrade_modal action='downgrade'/>
           <Shutdown_modal/>
@@ -42,58 +45,56 @@ class Nav extends Pure_component {
 }
 
 const Nav_left = with_www_api(withRouter(props=>{
-    const zagent = props.zagent;
-    if (zagent)
+    if (props.zagent)
         return null;
-    const faq_url = props.www_api+'/faq#proxy';
-    const api_url = props.www_api+'/doc/api#lpm_endpoints';
+    const faq_url = props.www_help+'/hc/en-us/sections/12571042542737'
+        +'-Proxy-Manager';
+    const api_url = props.www_help+'/hc/en-us/articles/13595498290065-API';
+    const howto_click = ()=>ws.post_event('Howto Nav Left Click');
     return <div className="nav_left">
           <div className={classnames('menu', {lock: props.lock})}>
-            <Nav_link to="/overview" name="overview" label="Overview"/>
-            <Nav_link to="/howto" name="howto"
+            <Nav_link to="/overview" name="overview" label="Overview" />
+            <Nav_link to="/howto" name="howto" on_click={howto_click}
               label="How to use Proxy Manager"/>
-            <Nav_link to="/logs" name="logs" label="Request logs"/>
+            <Nav_link to="/logs" name="logs" label="Request logs" />
             <Nav_link to="/settings" name="general_config"
-              label="General settings"/>
-            {!zagent &&
-              <Nav_link to="/config" name="config"
-                label="Manual configuration"/>
-            }
+              label="General settings" />
+            <Nav_link to="/config" name="config"
+                label="Manual configuration" />
             <Nav_link ext to={api_url} name="api"
-              label="API documentation"/>
-            {!zagent &&
-               <Nav_link ext to={faq_url} name="faq" label="FAQ"/>
-            }
+              label="API documentation" />
+            <Nav_link ext to={faq_url} name="faq" label="FAQ" />
           </div>
           <div className="menu_filler"/>
         </div>;
 }));
 
-const Nav_link = ({label, to, name, ext})=>
+const Nav_link = ({label, to, name, ext, on_click})=>
     <Route path={to}>
       {({match})=>
         <Nav_link_inner label={label} to={to} name={name} match={match}
-          ext={ext}/>}
+          ext={ext} on_click={on_click}/>}
     </Route>;
 
-const Nav_link_inner = ({label, to, name, match, ext})=>{
+const Nav_link_inner = ({label, to, name, match, ext, on_click})=>{
     if (ext)
     {
-        return <a href={to} target="_blank" rel="noopener noreferrer">
-              <div className="menu_item">
+        return <a href={to} target="_blank" rel="noopener noreferrer"
+            onClick={on_click||Function.prototype}>
+            <div className="menu_item">
                 <T>{t=><Tooltip title={t(label)} placement="right">
-                  <div className={classnames('icon', name)}/>
+                    <div className={classnames('icon', name)}/>
                 </Tooltip>}</T>
-              </div>
-            </a>;
+            </div>
+        </a>;
     }
-    return <Link to={{pathname: to}}>
-          <div className={classnames('menu_item', {active: match})}>
+    return <Link to={{pathname: to}} onClick={on_click||Function.prototype}>
+        <div className={classnames('menu_item', {active: match})}>
             <T>{t=><Tooltip title={t(label)} placement="right">
-              <div className={classnames('icon', name)}/>
+                <div className={classnames('icon', name)}/>
             </Tooltip>}</T>
-          </div>
-        </Link>;
+        </div>
+    </Link>;
 };
 
 class Nav_top extends Pure_component {
@@ -114,17 +115,18 @@ class Nav_top extends Pure_component {
         this.setdb_on('head.settings', settings=>this.setState({settings}));
     }
     render(){
-        if (!this.state.settings)
+        const {ver, settings, embedded} = this.state;
+        if (!settings)
             return null;
-        const {ver} = this.state;
         const tooltip = `Proxy Manager v.${ver}`;
         return <div className="nav_top">
-              <Tooltip title={tooltip} placement="right">
-                <div><Logo lock={this.state.lock}/></div>
-              </Tooltip>
-              <Nav_right settings={this.state.settings}
-                embedded={this.state.embedded}/>
-            </div>;
+            {!settings.zagent &&
+                <Tooltip title={tooltip} placement="right">
+                    <div><Logo lock={this.state.lock}/></div>
+                </Tooltip>
+            }
+            <Nav_right settings={settings} embedded={embedded}/>
+        </div>;
     }
 }
 
@@ -134,11 +136,13 @@ const Logo = withRouter(({lock})=>
 const Nav_right = props=>
     <div className="nav_top_right">
       <div className="schema"><Schema/></div>
+      {props.settings.use_custom_cert && <Custom_certificate />}
       {props.embedded && <Language hidden/>}
       {!props.embedded &&
         <React.Fragment>
           <Cpu_warning/>
           <Patent/>
+          <Theme_nav/>
           <Language/>
           <Account settings={props.settings}/>
         </React.Fragment>
@@ -155,6 +159,12 @@ const Patent = with_www_api(props=>
     </div>
 );
 
+const Custom_certificate = ({custom})=>
+  <Tooltip title="User certificate" placement="left" >
+    <span className={classnames('fa', 'fa-certificate', 'cert',
+      custom ? 'custom' : '')}/>
+  </Tooltip>;
+
 const show_reload = function(){
     $('#restarting').modal({
         backdrop: 'static',
@@ -167,7 +177,7 @@ class Upgrade_downgrade_modal extends Pure_component {
     confirm(){
         const loading_modal = this.props.action=='upgrade' ?
             '#upgrading' : '#downgrading';
-        window.setTimeout(()=>$(loading_modal).modal(), 500);
+        window.setTimeout(()=>$(loading_modal).modal('show'), 500);
         const _this = this;
         this.etask(function*(){
             this.on('uncaught', e=>{
@@ -175,26 +185,18 @@ class Upgrade_downgrade_modal extends Pure_component {
                 if (_this.props.action=='upgrade')
                 {
                     if (_this.missing_root_perm_err(e))
-                        $('#missing_root_perm').modal();
+                        $('#missing_root_perm').modal('show');
                     setdb.set('head.upgrade_error', e.message);
                     setdb.set('head.upgrading', false);
                 }
             });
+            const {action} = _this.props;
             setdb.set('head.upgrading', true);
-            if (_this.props.action=='upgrade')
-            {
-                yield ajax({url: '/api/upgrade', method: 'POST',
-                    timeout: 600000});
-            }
-            else
-            {
-                yield ajax({url: '/api/downgrade', method: 'POST',
-                    timeout: 100000});
-            }
-            yield ajax({url: '/api/restart', method: 'POST'});
+            yield Api.post(action=='upgrade' ? 'upgrade' : 'downgrade');
+            yield Api.post('restart');
             $(loading_modal).modal('hide');
             show_reload();
-            if (_this.props.action=='upgrade')
+            if (action=='upgrade')
                 setdb.set('head.upgrading', false);
             setTimeout(function _check_reload(){
                 const retry_cb = ()=>{ setTimeout(_check_reload, 500); };
@@ -219,7 +221,7 @@ class Upgrade_downgrade_modal extends Pure_component {
 class Shutdown_modal extends Pure_component {
     confirm(){
         this.etask(function*(){
-            yield ajax({url: '/api/shutdown', method: 'POST'});
+            yield Api.post('shutdown');
             window.setTimeout(()=>{
                 $('#shutdown').modal({
                     backdrop: 'static',
@@ -242,14 +244,14 @@ const Account = withRouter(class Account extends Pure_component {
         this.setdb_on('head.backup_exist', backup_exist=>
             this.setState({backup_exist}));
     }
-    open_report_bug = ()=>$('#report_bug_modal').modal();
-    upgrade = ()=>$('#upgrade_modal').modal();
-    downgrade = ()=>$('#downgrade_modal').modal();
-    shutdown = ()=>$('#shutdown_modal').modal();
+    open_report_bug = ()=>$('#report_bug_modal').modal('show');
+    upgrade = ()=>$('#upgrade_modal').modal('show');
+    downgrade = ()=>$('#downgrade_modal').modal('show');
+    shutdown = ()=>$('#shutdown_modal').modal('show');
     logout = ()=>{
         const _this = this;
         this.etask(function*(){
-            yield ajax({url: '/api/logout', method: 'POST'});
+            yield Api.post('logout');
             _this.props.history.push('/login');
         });
     };
@@ -258,11 +260,12 @@ const Account = withRouter(class Account extends Pure_component {
         const is_upgradable = !zagent && this.state.ver_last &&
             this.state.ver_last.newer;
         const is_downgradable = !zagent && this.state.backup_exist;
-        const {account_id, customer} = this.props.settings;
+        const {customer_id, customer} = this.props.settings;
         return <T>{t=><div className="dropdown">
-              <a className="link dropdown-toggle" data-toggle="dropdown">
+              <a className="link dropdown-toggle" data-bs-toggle='dropdown'
+                data-toggle="dropdown">
                 <span>
-                  {account_id} ({customer})
+                  {customer_id} ({customer})
                   <span style={{marginLeft: 5}} className="caret"/>
                 </span>
               </a>

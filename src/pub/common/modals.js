@@ -5,6 +5,7 @@ import $ from 'jquery';
 import classnames from 'classnames';
 import etask from '../../../util/etask.js';
 import Pure_component from '/www/util/pub/pure_component.js';
+import {T} from './i18n.js';
 
 export class Modal_dialog extends Pure_component {
     componentDidMount(){
@@ -15,10 +16,7 @@ export class Modal_dialog extends Pure_component {
     componentDidUpdate(prev_props){
         if (this.props.open==prev_props.open)
             return;
-        if (this.props.open)
-            $(this.ref).modal();
-        else
-            $(this.ref).modal('hide');
+        $(this.ref).modal(this.props.open ? 'show': 'hide');
     }
     willUnmount(){
         $(this.ref).modal('hide');
@@ -87,6 +85,7 @@ export class Modal extends React.Component {
                   ok_href={this.props.ok_href}
                   ok_clicked={this.click_ok.bind(this)}
                   ok_btn_title={this.props.ok_btn_title}
+                  ok_disabled={this.props.ok_disabled}
                   ok_btn_classes={this.props.ok_btn_classes}
                   cancel_btn_title={this.props.cancel_btn_title}
                   no_cancel_btn={this.props.no_cancel_btn}
@@ -102,7 +101,8 @@ export class Modal extends React.Component {
                   <div className={header_classes}>
                     {!this.props.no_close &&
                       <button className="close close_icon" data-dismiss="modal"
-                          aria-label="Close" onClick={this.on_dismiss}>
+                        data-bs-dismiss="modal" aria-label="Close"
+                        onClick={this.on_dismiss}>
                       </button>
                     }
                     {!this.props.no_header && !this.props.custom_header &&
@@ -130,7 +130,7 @@ const Footer_default = props=>{
           {!props.no_cancel_btn &&
             <button onClick={props.cancel_clicked}
               className="btn btn_lpm cancel">
-              {cancel_title}
+              <T>{cancel_title}</T>
             </button>
           }
           {props.ok_href &&
@@ -140,7 +140,7 @@ const Footer_default = props=>{
           {!props.ok_href &&
             <button onClick={props.ok_clicked} className={ok_classes}
               disabled={props.ok_disabled}>
-              {ok_title}
+              <T>{ok_title}</T>
             </button>
           }
         </div>;

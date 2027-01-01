@@ -1,8 +1,23 @@
 // LICENSE_CODE ZON ISC
-'use strict'; /*jslint node:true, esnext:true*/
-const E = module.exports;
+'use strict'; /*jslint node:true, react:true*/
+let is_node = typeof module=='object' && module.exports;
+let define;
+if (is_node)
+{
+    try {
+        define = require('./require_node.js').define(module, '..');
+    } catch(e){
+        define = require('../../util/require_node.js').define(module, '..');
+    }
+}
+else
+    define = self.define;
+define(['/util/js_sanitizer.js'], sanitizer_util=>{
+const E = {};
 
-E.WWW_API = 'https://luminati.io';
+const Js_sanitizer = sanitizer_util.default || sanitizer_util;
+
+E.WWW_API = 'https://brightdata.com';
 
 E.no_ssl_trigger_types = [
     {key: '--Select--', value: '', tooltip: `Choose a trigger type.
@@ -18,6 +33,9 @@ E.trigger_types = [
     ...E.no_ssl_trigger_types,
     {key: 'Response body', value: 'body', tooltip: `Trigger will be
         pulled when the response body contain the selected string`},
+    {key: 'Connection time more than', value: 'min_conn_time',
+        tooltip: 'Triggers when the connection time is above'+
+            'the selected value', type: 'pre'},
     {key: 'Request time more than', value: 'min_req_time',
         tooltip: `Triggers when the request time is above the selected value`,
         type: 'pre'},
@@ -52,9 +70,9 @@ E.action_types = [
         IP for custom amount of time per domain.`, min_req_time: true,
         url: true, type: 'post'},
     {key: 'Refresh IP', value: 'refresh_ip', tooltip: `Refresh the current
-        Data center IP with new allocated IP. This action contain
+        Data Center IP with new allocated IP. This action contain
         additional charges. View the cost of IP refreshing in your zones
-        page ${E.WWW_API}/cp/zones`, type: 'post'},
+        page ${E.WWW_API}/cp/zones`, type: 'post', min_req_time: true},
     {key: 'Save IP to reserved pool', value: 'save_to_pool', tooltip: `Save
         the current IP to a pool of reserved IPs.  you can then download all
         the IPs at a later time.`, type: 'post'},
@@ -62,6 +80,10 @@ E.action_types = [
         return a "null response" without proxying. It is useful when users do
         not want to make a request, but a browser expects 200 response.`,
         type: 'pre', only_url: true, url: true},
+    {key: 'Timeout response', value: 'timeout_response', tooltip: `Proxy`
+        +` Manager will return a "Timeout response" with status code 504`
+        +` and status message "Proxy manager tunnel timeout"`,
+        min_req_time: true},
     {key: 'Bypass proxy', value: 'bypass_proxy', tooltip: `Requests will be
         passed directly to target site without any proxy (super proxy or
         peer).`, type: 'pre', only_url: true, url: true},
@@ -81,6 +103,8 @@ const gen_function = (name, body)=>{
     return `function ${name}(opt){\n${body}\n}`;
 };
 
+E.NOOP_TRIGGER_CODE = gen_function('trigger', 'return false;');
+
 const pre_actions = E.action_types.filter(a=>!a.type||a.type=='pre')
 .map(a=>a.value);
 const pre_trigger_types = E.trigger_types.filter(tt=>tt.type=='pre')
@@ -95,10 +119,9 @@ E.migrate_trigger = rule=>{
     let body = '';
     let type = 'before_send';
     if (t=='pre' && rule.min_req_time)
-    {
-        body = `opt.timeout = ${rule.min_req_time};\n`;
         type = 'timeout';
-    }
+    else if (t=='pre' && rule.min_conn_time)
+        type = 'timeout';
     else if (t=='post' && rule.status)
     {
         body += `if (!new RegExp(String.raw\`${rule.status}\`)`
@@ -125,7 +148,8 @@ E.migrate_trigger = rule=>{
     }
     if (rule.url)
     {
-        body += `if (!new RegExp(String.raw\`${rule.url}\`).test(opt.url))\n`
+        const k = rule.domain ? 'domain' : 'url';
+        body += `if (!new RegExp(String.raw\`${rule.url}\`).test(opt.${k}))\n`
         +`  return false;\n`;
     }
     body += `return true;`;
@@ -133,17 +157,141 @@ E.migrate_trigger = rule=>{
         trigger_code: gen_function('trigger', body)});
 };
 
-const stringify_obj = obj=>{
-    let str = '{';
-    const keys = Object.keys(obj);
-    for (let i=0; i<keys.length; ++i)
-    {
-        const k = keys[i], v = obj[k];
-        const val = typeof v=='object' ?
-            stringify_obj(v) : JSON.stringify(v);
-        str += `${k}: ${val}`;
-        if (i<keys.length-1)
-            str += ', ';
-    }
-    return str + '}';
+E.get_timeout_value = rule=>rule.min_req_time || rule.min_conn_time
+    || rule.max_req_time || 0;
+
+const TRIGGER_NODES = [
+    'Program',
+    'FunctionDeclaration',
+    'ArrowFunctionExpression',
+    'BlockStatement',
+    'VariableDeclaration',
+    'VariableDeclarator',
+    'Identifier',
+    'IfStatement',
+    'ReturnStatement',
+    'ExpressionStatement',
+    'CallExpression',
+    'NewExpression',
+    'MemberExpression',
+    'UnaryExpression',
+    'BinaryExpression',
+    'LogicalExpression',
+    'ConditionalExpression',
+    'SequenceExpression',
+    'AssignmentExpression',
+    'Literal',
+    'TemplateLiteral',
+    'TemplateElement',
+    'TaggedTemplateExpression',
+    'ArrayExpression',
+    'ChainExpression',
+    'ForStatement',
+    'UpdateExpression',
+    'AssignmentPattern',
+];
+const DANGEROUS_PROPS = [
+    'constructor', '__proto__', 'prototype',
+    '__defineGetter__', '__defineSetter__',
+    '__lookupGetter__', '__lookupSetter__',
+    'caller', 'callee', 'arguments',
+];
+const SAFE_GLOBAL_IDS = [
+    'RegExp',
+    'String',
+    'Number',
+    'Boolean',
+    'JSON',
+    'Math',
+    'Object',
+    'Array',
+    'console',
+    'undefined',
+    'NaN',
+    'Infinity',
+];
+
+const SAFE_OBJECT_PROPS = new Set([
+    'keys',
+    'values',
+    'entries',
+]);
+
+const validate_global_identifiers = (node, parent, gp, fail, ctx)=>{
+    if (!ctx.is_global_identifier_reference())
+        return;
+    if (SAFE_GLOBAL_IDS.includes(node.name))
+        return;
+    fail(`identifiers ${node.name} is not allowed`, node);
 };
+
+const validate_trigger_shape = (ast, fail)=>{
+    const triggers = ast.body.filter(stmt=>
+        stmt.type=='FunctionDeclaration'
+        && stmt.id
+        && stmt.id.name=='trigger');
+    if (triggers.length!=1)
+        fail('code must contain exactly one top-level trigger function', ast);
+    const fn = triggers[0];
+    if (fn.async || fn.generator)
+        fail('async/generator functions are not allowed', fn);
+    if (fn.params.length!=1 || fn.params[0].type!='Identifier'
+        || fn.params[0].name!='opt')
+    {
+        fail('trigger must have exactly one parameter: opt', fn);
+    }
+};
+
+const validate_object_props = (node, parent, gp, fail, ctx)=>{
+    if (node.type!='MemberExpression')
+        return;
+    if (node.object.type!='Identifier' || node.object.name!='Object')
+        return;
+    if (!ctx.is_global_identifier_reference(node.object, node, parent))
+        return;
+    const prop = node.computed
+        ? node.property.type=='Literal' && String(node.property.value)
+        : ctx.prop_name(node.property);
+    if (!prop || !SAFE_OBJECT_PROPS.has(prop))
+        fail(`Object.${prop || '<computed>'} is not allowed`, node);
+};
+
+let rules_sanitizer;
+E.get_sanitizer = ()=>{
+    if (rules_sanitizer)
+        return rules_sanitizer;
+    rules_sanitizer = new Js_sanitizer({
+        validate_shape: validate_trigger_shape,
+        node_validators: [
+            validate_global_identifiers,
+            validate_object_props,
+        ],
+    })
+    .only(TRIGGER_NODES)
+    .forbid({
+        global_mutation: true,
+        global_alias: true,
+        props: DANGEROUS_PROPS,
+        new_expr: true,
+    })
+    .allow({new_expr: ['RegExp']});
+    return rules_sanitizer;
+};
+
+E.sanitize = (rules=[])=>{
+    const errs = [];
+    for (let i = 0; i < rules.length; i++)
+    {
+        try {
+            let rule = rules[i];
+            if (!rule.type || !rule.trigger_code)
+                rule = E.migrate_trigger(rule);
+            E.get_sanitizer().sanitize(rule.trigger_code);
+        } catch(e){
+            errs.push([i, e]);
+        }
+    }
+    return errs;
+};
+
+return E; }); // eslint-disable-line

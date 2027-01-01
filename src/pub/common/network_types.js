@@ -1,9 +1,11 @@
 // LICENSE_CODE ZON ISC
-'use strict'; /*jslint browser:true, es6:true*/
+'use strict'; /*jslint browser:true, es9:true*/
 
 // XXX azamat/krzysztof: copy pasted from lum/pub/plans.js, fix webpack loader
 // and import it as a whole module
-export const get_plan_product = plan=>{
+export const get_plan_network = plan=>{
+    if (plan.disable)
+        return 'disable';
     if (plan.type=='static')
         return plan.pool_ip_type=='static_res' && 'res_static' || 'dc';
     if ((plan.type=='resident' || plan.type=='unblocker') && plan.serp)
@@ -17,7 +19,7 @@ export const get_plan_product = plan=>{
 
 export const network_types = {
     dc: {
-        label: 'Data center',
+        label: 'Data Center',
         tooltip: 'Static IPs from various data centers located around '
             +'the globe',
     },
@@ -41,6 +43,15 @@ export const network_types = {
     },
     serp: {
         label: 'SERP',
-        tooltip: 'Send Google search requests',
+        tooltip: 'Send requests to various search engines',
     },
+    disable: {
+        label: 'Disabled',
+        tooltip: 'Disabled from control panel. Cannot be used for sending '
+            +'traffic',
+    },
+    fallback: {
+        label: 'Unknown zone type',
+        tooltip: 'Unknown zone type',
+    }
 };

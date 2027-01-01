@@ -1,10 +1,10 @@
 // LICENSE_CODE ZON
 'use strict'; /*jslint node:true*/
 require('./config.js');
+const os = require('os');
+const path = require('path');
 const zerr = require('./zerr.js');
 const file = require('./file.js');
-const path = require('path');
-const os = require('os');
 const env = process.env;
 
 // XXX: embedded Node now has a regular command line, revisit
@@ -21,9 +21,21 @@ function parse(conf){
 }
 
 function _hostname(){
-    let hostname = env.CONFIG_HOSTNAME || os.hostname();
+    let hostname = (env.CONFIG_HOSTNAME || os.hostname()).toLowerCase();
     return hostname.replace(/\.hola\.org$/, '').replace(/\.localdomain$/, '')
         .replace(/\.local$/, '').replace(/\.home$/, '');
+}
+
+function _hostname_base(){
+    if (env.AGENT_TYPE)
+        return 'agent_'+env.AGENT_TYPE;
+    if (_is_k8s() && env.CONFIG_APP)
+        return env.CONFIG_APP;
+    return _hostname().replace(/(-ec2)?\d*$/, '$1');
+}
+
+function _is_k8s(){
+    return !!env.CLUSTER_NAME;
 }
 
 function init(){
@@ -34,7 +46,11 @@ function init(){
             filename = file.readlink(filename);
         let text = file.read(`${filename}.conf`);
         if (text)
-            Object.assign(env, parse(text));
+        {
+            let parsed = parse(text);
+            for (let k in parsed)
+                env[k] = parsed[k];
+        }
     }
     if (env.ZERR)
         zerr.set_level();
@@ -44,6 +60,7 @@ init();
 
 module.exports = {
     hostname: _hostname(),
+    hostname_base: _hostname_base(),
     app: env.CONFIG_APP || script_path&&path.basename(script_path, '.js'),
     t: {parse},
 };

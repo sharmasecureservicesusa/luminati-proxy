@@ -1,11 +1,11 @@
 // LICENSE_CODE ZON
 'use strict'; /*jslint node:true*/
 require('./config.js');
+const path = require('path');
 const file = require('./file.js');
 const exec = require('./exec.js');
 const etask = require('./etask.js');
 const string = require('./string.js');
-const path = require('path');
 const E = exports;
 const env = process.env, assign = Object.assign;
 
@@ -14,7 +14,16 @@ function local_jdir_one(top){
     let root, inbin, rel = '', _rel, ret = {};
     top = file.normalize(top||process.cwd());
     let t = file.cyg2unix('/');
-    let re = new RegExp(`^(${t}.*)\/([^\/]*)$`);
+    if (file.is_win && !top.startsWith(t))
+    {
+        let m = top.match(/^([a-zA-Z]:)/);
+        if (m)
+            t = m[1];
+        // support UNC paths: //server/share
+        else if (m = top.match(/^(\/\/[^/]+\/[^/]+)/))
+            t = m[1];
+    }
+    let re = new RegExp(`^(${t}.*)/([^/]*)$`);
     for (let i=0; i<24 && top!==t; i++)
     {
         let up_top = top;
@@ -37,16 +46,24 @@ function local_jdir_one(top){
         top = up_top;
         rel = up_rel;
     }
+    // check if the path terminator itself is the zon root
+    if (!root && file.read_line(top+repo)==='zon')
+        root = top;
     if (!root)
         return null;
+    // strip trailing slashes so paths join cleanly:
+    // happens when root is a bare drive like
+    // 'z:/' or UNC share like '//server/share/'
+    root = root.replace(/\/+$/, '');
     _rel = rel[0]==='/' ? rel.substr(1) : rel;
     if (env.BUILD)
     {
-        let bin = `${root}/build.${env.BUILD}`;
-        assign(ret, {bin: bin+rel, binroot: bin,
-            flip: inbin ? root+rel : bin+rel});
+        let bin = file.normalize(`${root}/build.${env.BUILD}`);
+        assign(ret, {bin: file.normalize(bin+rel), binroot: bin,
+            flip: file.normalize(inbin ? root+rel : bin+rel)});
     }
-    assign(ret, {root: root, src: root+rel, rel: _rel||'.'});
+    assign(ret, {root: root, src: file.normalize(root+rel),
+        rel: _rel||'.'});
     return ret;
 }
 
@@ -116,6 +133,8 @@ E.exec_in_zon_tree = (filename, exe_in_tree, args, opt)=>{
         }
     }
     let exe = `${root}/${exe_in_tree}`;
+    if (!file.exists(exe))
+        return;
     let cmd = [exe, ...args];
     // XXX pavelp: don't try to execute .js files directly (windows only)
     if (file.is_win && /.js$/.test(exe))
@@ -155,7 +174,8 @@ E.zon_root = product=>{
     if (!file.exists(zon_dir))
     {
         console.error(`checking out zon to ${zon_dir}`);
-        let _env = {CVSROOT: `:pserver:${env.USER}@cvs.luminati.io:/arch/cvs`};
+        let _env = {CVSROOT: `:pserver:${env.USER}@cvs.brightdata.com`
+            +':/arch/cvs'};
         const res = exec.sys_sync(
             ['cvs', '-q', 'co', '-d', path.basename(zon_dir), 'zon'],
             {opt: {cwd: path.dirname(zon_dir), env: _env}});
@@ -185,14 +205,6 @@ E.split_debug_flags = opt=>{
             args.push(opt[f]);
         switch (f)
         {
-        case '-d':
-            node_args.push('--debug');
-            break;
-        case 'debug':
-        case '--debug':
-        case '--debug-brk':
-            node_args.push(a);
-            break;
         case '--gc':
         case '--expose-gc':
             node_args.push('--expose-gc');
@@ -210,6 +222,7 @@ E.split_debug_flags = opt=>{
         case '--tls-min-v1.0':
         case '--insecure-http-parser':
         case '--expose-internals':
+        case 'inspect':
         case '--inspect':
         case '--inspect-brk':
             node_args.push(a);

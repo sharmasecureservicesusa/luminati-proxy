@@ -1,5 +1,5 @@
 // LICENSE_CODE ZON ISC
-'use strict'; /*jslint node:true, browser:true*/
+'use strict'; /*jslint node:true, browser:true, es6:true*/
 (function(){
 var define;
 var is_node_ff = typeof module=='object' && module.exports;
@@ -79,12 +79,20 @@ E.flatten = function(a){
     }
     return _a;
 };
+E.flat_map = function(a, cb){
+    if (a.flatMap)
+        return a.flatMap(cb);
+    return Array.prototype.concat.apply([], a.map(cb));
+};
 E.unique = function(a){
-    var _a = [];
+    var seen = new Set(), _a = [];
     for (var i=0; i<a.length; i++)
     {
-        if (!_a.includes(a[i]))
+        if (!seen.has(a[i]))
+        {
+            seen.add(a[i]);
             _a.push(a[i]);
+        }
     }
     return _a;
 };
@@ -137,6 +145,14 @@ E.rm_elm_tail = function(a, elm){
     return elm;
 };
 
+E.trim_tail_p = function(arr, p){
+    var _arr = Array.isArray(arr) ? arr : [];
+    var _p = Number.isFinite(p) ? Math.max(0, Math.min(100, p)) : 0;
+    if (!_arr.length || _p === 0)
+        return _arr.slice();
+    return _arr.slice(0, -Math.max(1, Math.floor(_arr.length * _p / 100)));
+};
+
 E.add_elm = function(a, elm){
     if (a.includes(elm))
         return;
@@ -178,6 +194,20 @@ E.move = function(a, from, to, n){
 
 E.to_array = function(v){ return Array.isArray(v) ? v : v==null ? [] : [v]; };
 
+E.enumerate = function(arr){
+    return Array.from(arr).map(function(e, i){ return [i, e]; });
+};
+
+E.range = function(start_or_length, stop){
+    if (stop===undefined)
+    {
+        return Array.from({length: start_or_length})
+            .map(function(_, i){ return i; });
+    }
+    return Array.from({length: stop-start_or_length})
+        .map(function(_, i){ return i+start_or_length; });
+};
+
 var proto = {};
 proto.sed = function(regex, replace){
     return E.sed(this, regex, replace); };
@@ -208,4 +238,5 @@ E.prototype_uninstall = function(){
     for (var i in proto)
         delete Array.prototype[i];
 };
+
 return E; }); }());

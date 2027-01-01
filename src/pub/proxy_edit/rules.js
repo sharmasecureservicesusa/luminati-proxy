@@ -6,26 +6,31 @@ import Pure_component from '/www/util/pub/pure_component.js';
 import classnames from 'classnames';
 import setdb from '../../../util/setdb.js';
 import conv from '../../../util/conv.js';
-import {migrate_trigger, no_ssl_trigger_types, trigger_types,
-    action_types, default_action, WWW_API} from '../../../util/rules_util.js';
+import {migrate_trigger, no_ssl_trigger_types, trigger_types, action_types,
+    default_action, WWW_API, get_sanitizer} from '../../../util/rules_util.js';
 import {ms} from '../../../util/date.js';
 import zutil from '../../../util/util.js';
 import {Labeled_controller, with_proxy_ports, Cm_wrapper,
-    Warning} from '../common.js';
-import {tabs} from './fields.js';
+    Warning, Faq_link, with_www_api} from '../common.js';
 import Proxy_tester from '../proxy_tester.js';
 import Tooltip from '../common/tooltip.js';
 import {T} from '../common/i18n.js';
 import Toggle_on_off from '../common/toggle_on_off.js';
+import ws from '../ws.js';
+import {tabs} from './fields.js';
 
-const rule_prepare = rule=>{
-    const action = {};
+const DEFAULT_ACTION = 'retry_same';
+
+const rule_prepare = (rule={})=>{
+    let action = {};
+    if (!rule.action)
+        rule.action = DEFAULT_ACTION;
     if (['retry_same', 'retry', 'refresh_ip'].includes(rule.action))
         action.retry = true;
     if (rule.action=='retry_same')
         action.retry_same = true;
     if (rule.action=='retry' && rule.retry_number)
-        action.retry = rule.retry_number;
+        action.retries = rule.retry_number;
     else if (rule.action=='retry_port')
         action.retry_port = Number(rule.retry_port);
     else if (rule.action=='ban_ip')
@@ -51,6 +56,8 @@ const rule_prepare = rule=>{
     }
     else if (rule.action=='null_response')
         action.null_response = true;
+    else if (rule.action=='timeout_response')
+        action.timeout_response = true;
     else if (rule.action=='bypass_proxy')
         action.bypass_proxy = true;
     else if (rule.action=='direct')
@@ -63,6 +70,7 @@ const rule_prepare = rule=>{
             action_type: rule.action,
             trigger_type: rule.trigger_type,
             url: rule.trigger_url_regex,
+            domain: rule.trigger_url_domain,
         };
         if (rule.active===false)
             result.active = false;
@@ -71,6 +79,8 @@ const rule_prepare = rule=>{
         result.status = rule.status||'';
     else if (rule.trigger_type=='body' && rule.body_regex)
         result.body = rule.body_regex;
+    else if (rule.trigger_type=='min_conn_time' && rule.min_conn_time)
+        result.min_conn_time = rule.min_conn_time;
     else if (rule.trigger_type=='min_req_time' && rule.min_req_time)
         result.min_req_time = rule.min_req_time;
     else if (rule.trigger_type=='max_req_time' && rule.max_req_time)
@@ -90,13 +100,15 @@ export const map_rule_to_form = rule=>{
     const result = {};
     result.status = rule.status;
     result.trigger_url_regex = rule.url;
+    result.trigger_url_domain = rule.domain;
     result.trigger_type = rule.trigger_type;
     result.body_regex = rule.body;
+    result.min_conn_time = rule.min_conn_time;
     result.min_req_time = rule.min_req_time;
     result.max_req_time = rule.max_req_time;
     result.action = rule.action_type;
     result.retry_port = rule.action.retry_port;
-    result.retry_number = rule.action.retry;
+    result.retry_number = rule.action.retries;
     if (rule.action.request_url)
     {
         result.request_url = rule.action.request_url.url;
@@ -116,10 +128,44 @@ export const map_rule_to_form = rule=>{
     return result;
 };
 
-export default class Rules extends Pure_component {
-    state = {rules: [{id: 0}], max_id: 0, disabled_fields: {}, defaults: {}};
-    set_field = setdb.get('head.proxy_edit.set_field');
-    goto_field = setdb.get('head.proxy_edit.goto_field');
+const Rule_warning = props=>{
+    const {text, link_title, link_click, faq_anchor, faq_article} = props;
+    const show_faq = !!faq_anchor || !!faq_article;
+    return <Warning text={
+        <React.Fragment>
+            <span>
+                {text&&<T>{text}</T>}
+                {' '}
+                {link_title && link_click &&
+                    <a className="link" onClick={link_click}>
+                        <T>{link_title}</T>
+                    </a>
+                }
+                {show_faq &&
+                    <Faq_link article={faq_article} anchor={faq_anchor}/>
+                }
+            </span>
+        </React.Fragment>
+    }/>;
+};
+
+export class Rules extends Pure_component {
+    constructor(props){
+        super(props);
+        this.state = {
+            rules: [{id: 0}],
+            max_id: 0,
+            disabled_fields: {},
+            defaults: {},
+        };
+        this.suggestions = {
+            custom: 'New custom rule',
+            savebw: 'Save bandwidth',
+            retry: 'Retry failed requests',
+        };
+        this.set_field = setdb.get('head.proxy_edit.set_field');
+        this.goto_field = setdb.get('head.proxy_edit.goto_field');
+    }
     componentDidMount(){
         this.setdb_on('head.proxy_edit.form', form=>{
             form && this.setState({form});
@@ -134,6 +180,9 @@ export default class Rules extends Pure_component {
             disabled_fields&&this.setState({disabled_fields}));
         this.setdb_on('head.defaults',
             defaults=>this.setState({defaults: defaults||{}}));
+    }
+    suggestion_event(type){
+        ws.post_event('Rule Suggestion Click', {type});
     }
     update_rule = rule=>{
         if (!rule)
@@ -163,6 +212,7 @@ export default class Rules extends Pure_component {
         this.set_field('rules', rules);
     };
     turn_ssl = ()=>this.set_field('ssl', true);
+    turn_debug = ()=>this.set_field('debug', 'full');
     rule_add = (rule={})=>{
         this.setState(prev=>{
             rule.id = prev.max_id+1;
@@ -173,6 +223,7 @@ export default class Rules extends Pure_component {
         }, this.rules_update);
     };
     rule_add_cb = ()=>{
+        this.suggestion_event(this.suggestions.custom);
         this.rule_add();
     };
     savebw_rule_exists = ()=>{
@@ -182,6 +233,7 @@ export default class Rules extends Pure_component {
         });
     };
     savebw_rule_add = ()=>{
+        this.suggestion_event(this.suggestions.savebw);
         this.rule_add({
             action: 'bypass_proxy',
             trigger_type: 'url',
@@ -195,6 +247,7 @@ export default class Rules extends Pure_component {
         });
     };
     retry_rule_add = ()=>{
+        this.suggestion_event(this.suggestions.retry);
         this.rule_add({
             action: 'retry',
             trigger_type: 'status',
@@ -206,37 +259,38 @@ export default class Rules extends Pure_component {
         const {form, rules, disabled_fields, www} = this.state;
         if (!form)
             return null;
-        let {ssl} = form, def_ssl = this.state.defaults.ssl;
-        let ssl_analyzing_enabled = ssl || ssl!==false && def_ssl;
+        const {custom, savebw, retry} = this.suggestions;
+        let {ssl, debug: dbg} = form, def_ssl = this.state.defaults.ssl;
+        let def_dbg = this.state.defaults.debug;
+        let ssl_analyzing_enabled = ssl||ssl!==false&&def_ssl;
+        let req_details_enabled = dbg=='full'||dbg!='none'&&def_dbg=='full';
         return <div className="rules">
               {!ssl_analyzing_enabled &&
-                <Warning text={
-                  <React.Fragment>
-                    <span>
-                      <T>
-                        Most of the options here are available only when using
-                      </T>
-                      {' '}
-                      <a className="link" onClick={this.turn_ssl}>
-                      <T>SSL analyzing</T></a>
-                    </span>
-                  </React.Fragment>
-                }/>
+                <Rule_warning link_title="SSL analyzing"
+                  link_click={this.turn_ssl} faq_anchor="ssl_analyzing"
+                  text="Most of the options here are available only when using"
+                />
+              }
+              {!req_details_enabled &&
+                <Rule_warning link_title="Request details"
+                  link_click={this.turn_debug} faq_anchor="request_details"
+                  text="Ban IP actions are available only with enabled"
+                />
               }
               <New_rule_btn
                 disabled={disabled_fields.rules}
                 on_click={this.rule_add_cb}>
-                <T>New custom rule</T>
+                <T>{custom}</T>
               </New_rule_btn>
               <New_rule_btn
                 disabled={disabled_fields.rules || this.savebw_rule_exists()}
                 on_click={this.savebw_rule_add}>
-                <T>Save bandwidth</T>
+                <T>{savebw}</T>
               </New_rule_btn>
               <New_rule_btn
                 disabled={disabled_fields.rules || this.retry_rule_exists()}
                 on_click={this.retry_rule_add}>
-                <T>Retry failed requests</T>
+                <T>{retry}</T>
               </New_rule_btn>
               {rules.map(r=>
                 <Rule key={r.id}
@@ -244,6 +298,7 @@ export default class Rules extends Pure_component {
                   rule_del={this.rule_del}
                   www={www}
                   ssl={ssl_analyzing_enabled}
+                  req_details={req_details_enabled}
                   disabled={disabled_fields.rules}
                 />
               )}
@@ -256,7 +311,7 @@ const New_rule_btn = ({on_click, disabled, children})=>{
     return <button className="btn btn_lpm btn_lpm_small rule_add_btn"
           onClick={on_click} disabled={disabled}>
           {children}
-          <i className="glyphicon glyphicon-plus"/>
+          <i className="fa fa-plus"/>
         </button>;
 };
 
@@ -266,7 +321,8 @@ const Tester_wrapper = withRouter(class Tester_wrapper extends Pure_component {
               <div className="nav_header" style={{marginBottom: 5}}>
                 <h3><T>Test rules</T></h3>
               </div>
-              <Proxy_tester port={this.props.match.params.port} no_labels/>
+              <Proxy_tester port={this.props.match.params.port} no_labels
+                test_event="Test Rules Click"/>
             </div>;
     }
 });
@@ -287,6 +343,7 @@ class Rule_config extends Pure_component {
         const id = this.props.id;
         const tab_id = 'rules';
         const disabled = this.props.disabled||this.state.disabled_fields[id];
+        const cls = classnames('rule_toggle', this.props.class_name);
         return <Labeled_controller
               id={id}
               style={this.props.style}
@@ -304,7 +361,8 @@ class Rule_config extends Pure_component {
               on_blur={this.on_blur}
               label={tabs[tab_id].fields[id].label}
               tooltip={tabs[tab_id].fields[id].tooltip}
-              class_name={this.props.class_name}/>;
+              class_name={cls}
+            />;
     }
 }
 
@@ -354,7 +412,7 @@ class Rule extends Pure_component {
         this.setState({expanded: false});
     };
     render(){
-        let {rule_del, rule, ssl, disabled} = this.props;
+        let {rule_del, rule, ssl, disabled, req_details} = this.props;
         const active = rule.active===undefined||rule.active;
         const {ui_blocked} = this.state;
         const trigger = trigger_types.find(t=>t.value==rule.trigger_type);
@@ -386,7 +444,8 @@ class Rule extends Pure_component {
                   set_rule_field={this.set_rule_field} disabled={disabled}
                   change_ui_block={this.change_ui_block}/>
                 <Action rule={rule} set_rule_field={this.set_rule_field}
-                  change_ui_block={this.change_ui_block}/>
+                  change_ui_block={this.change_ui_block}
+                  req_details={req_details}/>
               </React.Fragment>
             }
             {!this.state.expanded &&
@@ -403,7 +462,7 @@ class Rule extends Pure_component {
     }
 }
 
-const Action = with_proxy_ports(withRouter(
+const Action = with_www_api(with_proxy_ports(withRouter(
 class Action extends Pure_component {
     state = {ports: []};
     componentDidMount(){
@@ -455,7 +514,7 @@ class Action extends Pure_component {
     };
     goto_tester = ()=>{
         this.props.history.push({pathname: `/proxy_tester`, state: {
-            url: `${this.state.defaults.www_api}/lpm/templates/product`,
+            url: `${this.props.www_api}/lpm/templates/product`,
             port: this.props.match.params.port,
         }});
     };
@@ -466,7 +525,7 @@ class Action extends Pure_component {
         if (['static', 'static_res'].includes(plan.type))
             return plan.ips>0;
         if (plan.type=='resident')
-            return plan.vips>0;
+            return plan.vips>0||plan.vips_type=='shared';
         return false;
     };
     request_methods = ()=>
@@ -474,11 +533,11 @@ class Action extends Pure_component {
     action_types_with_updated_domain = ()=>{
         const _action_types = zutil.clone_deep(action_types);
         _action_types.forEach(at=>at.tooltip = (at.tooltip||'')
-            .replace(WWW_API, this.state.defaults.www_api));
+            .replace(WWW_API, this.props.www_api));
         return _action_types;
     };
     render(){
-        const {rule, match, ports_opt} = this.props;
+        const {rule, match, ports_opt, req_details} = this.props;
         const {defaults, settings, zones, curr_zone, form} = this.state;
         if (!rule.trigger_type || !settings || !defaults || !form)
             return null;
@@ -503,7 +562,7 @@ class Action extends Pure_component {
         }
         else
             _action_types = _action_types.filter(at=>at.value!='refresh_ip');
-        if (form.pool_size==1)
+        if (form.pool_size==1 || !req_details)
         {
             _action_types = _action_types.filter(({value: v})=>
                 !v.startsWith('ban_ip'));
@@ -588,7 +647,7 @@ class Action extends Pure_component {
           </div>
         </React.Fragment>;
     }
-}));
+})));
 
 class Trigger extends Pure_component {
     trigger_changed = val=>{
@@ -602,6 +661,8 @@ class Trigger extends Pure_component {
             set_rule_field('status', '');
         if (val!='body')
             set_rule_field('body_regex', '');
+        if (val!='min_conn_time')
+            set_rule_field('min_conn_time', '');
         if (val!='min_req_time')
             set_rule_field('min_req_time', '');
         if (val!='max_req_time')
@@ -639,6 +700,11 @@ class Trigger extends Pure_component {
                 field_row_inner_style={{paddingBottom: '1em'}}
                 style={{borderRadius: '4px'}}/>
             }
+            {rule.trigger_type=='min_conn_time' &&
+              <Rule_config id="min_conn_time" type="select_number"
+                data={[0, 2000, 3000, 5000, 10000]}
+                sufix="milliseconds" rule={rule}/>
+            }
             {rule.trigger_type=='min_req_time' &&
               <Rule_config id="min_req_time" type="select_number"
                 range="ms" sufix="milliseconds" rule={rule}/>
@@ -653,7 +719,13 @@ class Trigger extends Pure_component {
             {rule.trigger_type &&
               <Rule_config id="trigger_url_regex" type="regex"
                 rule={rule} style={{width: '100%'}}
-                field_row_inner_style={{paddingBottom: '1em'}}/>}
+                field_row_inner_style={{paddingBottom: '1em'}}/>
+            }
+            {rule.trigger_type && ssl &&
+              <Rule_config id="trigger_url_domain" type="yes_no"
+                rule={rule} style={{width: '100%'}}
+                field_row_inner_style={{paddingBottom: '1em'}}/>
+            }
           </div>
           <Trigger_code
             rule={rule}
@@ -666,13 +738,22 @@ class Trigger extends Pure_component {
 }
 
 class Trigger_code extends Pure_component {
-    type_opt = [
-        {key: 'Before send', value: 'before_send'},
-        {key: 'After headers', value: 'after_hdr'},
-        {key: 'After body', value: 'after_body'},
-        {key: 'Timeout', value: 'timeout'},
-    ];
-    state = {};
+    constructor(props){
+        super(props);
+        this.state = {should_sanitize: false};
+        this.type_opt = [
+            {key: 'Before send', value: 'before_send'},
+            {key: 'After headers', value: 'after_hdr'},
+            {key: 'After body', value: 'after_body'},
+            {key: 'Timeout', value: 'timeout'},
+        ];
+    }
+    componentDidMount(){
+        this.setdb_on('head.settings', settings=>{
+            if (settings)
+                this.setState({should_sanitize: settings.should_sanitize});
+        });
+    }
     static getDerivedStateFromProps(props, state){
         const rule = props.rule;
         let prepared = rule_prepare(rule);
@@ -685,11 +766,21 @@ class Trigger_code extends Pure_component {
             trigger_code = rule.trigger_code;
         return {trigger_code, type};
     }
+    get_sanitize_error(code){
+        if (!this.state.should_sanitize)
+            return;
+        try {
+            get_sanitizer().sanitize(code);
+        } catch(e){
+            return e.message.replace('JS sanitize error:', '');
+        }
+    }
     render(){
         const {rule, type_changed, trigger_code_changed,
             disabled} = this.props;
         if (!this.state.trigger_code)
             return null;
+        let sanitize_error = this.get_sanitize_error(this.state.trigger_code);
         return <div className="trigger code">
           <Rule_config
             id="type"
@@ -706,6 +797,8 @@ class Trigger_code extends Pure_component {
             val={this.state.trigger_code}
             readonly={disabled}
           />
+          {sanitize_error && <Rule_warning
+            text={`This rule will not be applied:\n${sanitize_error}`} />}
         </div>;
     }
 }

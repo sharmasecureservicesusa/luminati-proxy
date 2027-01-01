@@ -1,25 +1,22 @@
 #!/usr/bin/env node
 // LICENSE_CODE ZON ISC
 'use strict'; /*jslint node:true, esnext:true*/
-const electron = require('electron');
 const child_process = require('child_process');
+const {app, dialog, shell} = require('electron');
 const semver = require('semver');
-const app = electron.app;
-const dialog = electron.dialog;
-const open = require('open');
-let _info_bkp = console.info;
-console.info = function(){};
-const auto_updater = require('electron-updater').autoUpdater;
-console.info = _info_bkp;
-const config = require('../util/lpm_config.js');
-const etask = require('../util/etask.js');
-const zerr = require('../util/zerr.js');
-require('../lib/perr.js').run({});
-const Manager = require('../lib/manager.js');
 const tasklist = require('tasklist');
 const taskkill = require('taskkill');
+const auto_updater = require('electron-updater').autoUpdater;
+const config = require('../util/lpm_config.js');
+const lpm_config_static = require('../util/lpm_config_static');
+const etask = require('../util/etask.js');
+const zerr = require('../util/zerr.js');
+const perr = require('../lib/perr.js');
+const Manager = require('../lib/manager.js');
 const pkg = require('../package.json');
 const logger = require('../lib/logger.js');
+const get_cache = require('../lib/cache.js');
+const cluster_ipc = require('../util/cluster_ipc.js');
 const E = module.exports;
 
 let manager, upgrade_available, can_upgrade, is_upgrading, upgrade_cb;
@@ -88,8 +85,8 @@ auto_updater.on('update-available', e=>etask(function*(){
         }
         return;
     }
-    const changelog_url = 'https://github.com/luminati-io/luminati-proxy/blob/'
-    +'master/CHANGELOG.md';
+    const changelog_url = 'https://github.com/'+lpm_config_static.github_repo
+    +'/blob/master/CHANGELOG.md';
     const update_msg = `Update version ${e.version} is available. Full list of`
     +` changes is available here: ${changelog_url}`;
     logger.notice(update_msg);
@@ -157,6 +154,24 @@ const check_conflicts = ()=>etask(function*(){
     restart();
 });
 
+const init_shared_cache = ()=>{
+    try {
+        const cache = get_cache();
+        cluster_ipc.master_on('cache_set', msg=>
+            cache.set(msg.url, msg.res_data, msg.headers));
+        cluster_ipc.master_on('cache_get', msg=>cache.get(msg.url));
+        cluster_ipc.master_on('cache_has', msg=>cache.has(msg.url));
+    } catch(e){ console.log('SETTING CACHE ERROR: '+e.message); }
+};
+
+const check_for_updates = ()=>{
+    try {
+        auto_updater.checkForUpdates();
+    } catch(e){
+        logger.error('Version update check fail: '+zerr.e2s(e));
+    }
+};
+
 const _run = argv=>etask(function*(){
     if (process.send)
     {
@@ -165,19 +180,21 @@ const _run = argv=>etask(function*(){
         yield etask.sleep(2000);
     }
     yield check_conflicts();
+    init_shared_cache();
     manager = new Manager(argv);
     auto_updater.logger = manager.log;
-    setTimeout(()=>auto_updater.checkForUpdates(), 15000);
-    manager.on('www_ready', url=>{
-        open(url, {url: true});
-    })
+    setTimeout(()=>check_for_updates(), 15000);
+    manager.on('www_ready', url=>etask(function*(){
+        this.on('uncaught', e=>logger.error('UI open error: '+zerr.e2s(e)));
+        yield shell.openExternal(url);
+	}))
     .on('upgrade', cb=>{
         upgrade_cb = cb;
         can_upgrade = true;
         if (upgrade_available)
             upgrade();
         else
-            auto_updater.checkForUpdates();
+            check_for_updates();
     })
     .on('stop', ()=>{
         process.exit();
@@ -211,6 +228,7 @@ let quit = err=>{
 };
 
 E.run = argv=>{
+    perr.run({enabled: !argv.no_usage_stats, zagent: argv.zagent});
     app.on('ready', ()=>_run(argv));
     process.on('SIGINT', quit);
     process.on('SIGTERM', quit);

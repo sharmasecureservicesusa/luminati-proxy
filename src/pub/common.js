@@ -1,20 +1,48 @@
 // LICENSE_CODE ZON ISC
 'use strict'; /*jslint react:true*/
-import React from 'react';
+/* eslint-disable react/display-name */
+import React, {useState, useEffect, useCallback} from 'react';
 import Pure_component from '/www/util/pub/pure_component.js';
 import React_tooltip from 'react-tooltip';
+import {Alert as RB_Alert} from 'react-bootstrap';
 import classnames from 'classnames';
-import codemirror from 'codemirror/lib/codemirror';
-import 'codemirror/mode/javascript/javascript';
-import 'codemirror/lib/codemirror.css';
 import $ from 'jquery';
-import {bytes_format, report_exception} from './util.js';
+import bsm from '/www/util/pub/bootstrap_methods.js';
+import conv from '../../util/conv.js';
+import date from '../../util/date.js';
 import presets from './common/presets.js';
+import {Js_editor} from './common/editor/';
 import {Pins, Select_status, Select_number, Yes_no, Regex, Json, Textarea,
     Typeahead_wrapper, Input, Select, Url_input} from './common/controls.js';
 import Tooltip from './common/tooltip.js';
-import {T, with_tt, Language} from './common/i18n.js';
-import conv from '../../util/conv.js';
+import {T, t, Language} from './common/i18n.js';
+import {bytes_format, report_exception, Clipboard} from './util.js';
+import CP_ipc from './cp_ipc.js';
+
+export const www_api = 'https://brightdata.com';
+export const www_help = 'https://docs.brightdata.com/products/proxy-manager';
+export const lpm_faq_article = 'introduction';
+
+export const Copy_icon = ({text})=>{
+    let tt_timeout = null;
+    const orig_tt = 'Copy to clipboard';
+    const [tt, set_tt] = useState(orig_tt);
+    const on_click = useCallback(()=>{
+        if (!Clipboard.copy(text))
+            return;
+        if (tt_timeout)
+            clearTimeout(tt_timeout);
+        tt_timeout = setTimeout(()=>set_tt(orig_tt), 3*date.ms.SEC);
+        set_tt('Copied!');
+    }, [text]);
+    useEffect(()=>()=>{
+        if (tt_timeout)
+            clearTimeout(tt_timeout);
+    }, []);
+    return <Tooltip title={t(tt)}>
+      <div className="ic_copy pointer" onClick={on_click}/>
+    </Tooltip>;
+};
 
 export const Tooltip_bytes = props=>{
     let {bytes, bytes_out, bytes_in, cost} = props;
@@ -85,6 +113,36 @@ export class Warning extends Pure_component {
     }
 }
 
+export const Info = ({id, text, children})=>{
+    const [dismissed, set_dismissed] = useState(()=>{
+        if (!id)
+            return false;
+        const dismissed_infos = JSON.parse(
+            window.localStorage.getItem('dismissed-infos'))||{};
+        return dismissed_infos[id];
+    });
+    const dismiss = useCallback(()=>{
+        if (!id)
+            return;
+        const dismissed_infos = JSON.parse(
+            window.localStorage.getItem('dismissed-infos'))||{};
+        dismissed_infos[id] = true;
+        window.localStorage.setItem('dismissed-infos',
+            JSON.stringify(dismissed_infos));
+        set_dismissed(true);
+    }, [id]);
+    if (dismissed)
+        return null;
+    const content = text||children;
+    return <div className="info_box">
+        <div className="info_content">
+            {content}
+        </div>
+        {id && <i onClick={dismiss}
+            className="fa fa-times info_close"/>}
+    </div>;
+};
+
 export const Loader = ({show})=>{
     if (!show)
         return null;
@@ -111,16 +169,13 @@ export const Loader_small = props=>{
 };
 
 // XXX krzysztof: refactoring: reuse Copy_btn component
-export const Code = with_tt(['Copy to clipboard', 'Copy', 'Copied!'],
-class Code extends Pure_component {
+export class Code extends Pure_component {
     componentDidMount(){
-        const {t} = this.props;
         $(this.ref).find('.btn_copy').tooltip('show')
-        .attr('title', t['Copy to clipboard']).tooltip('fixTitle');
+        .attr('title', t('Copy to clipboard')).tooltip(bsm.fix_title);
     }
     set_ref(e){ this.ref = e; }
     copy(){
-        const {t} = this.props;
         if (this.props.on_click)
             this.props.on_click();
         const area = $(this.ref).children('textarea')[0];
@@ -129,10 +184,10 @@ class Code extends Pure_component {
         area.select();
         try {
             document.execCommand('copy');
-            $(this.ref).find('.btn_copy').attr('title', t['Copied!'])
-            .tooltip('fixTitle')
-            .tooltip('show').attr('title', t['Copy to clipboard'])
-            .tooltip('fixTitle');
+            $(this.ref).find('.btn_copy').attr('title', t('Copied!'))
+            .tooltip(bsm.fix_title)
+            .tooltip('show').attr('title', t('Copy to clipboard'))
+            .tooltip(bsm.fix_title);
         } catch(e){
             this.etask(function*(){
                 yield report_exception(e, 'common.Code.copy');
@@ -140,17 +195,16 @@ class Code extends Pure_component {
         }
     }
     render(){
-        const {t} = this.props;
         return <code ref={this.set_ref.bind(this)}>
           <span className="source">{this.props.children}</span>
           <textarea style={{position: 'fixed', top: '-1000px'}}/>
           <button onClick={this.copy.bind(this)} data-container="body"
             className="btn btn_lpm btn_lpm_small btn_copy">
-            {t['Copy']}
+            {t('Copy')}
           </button>
         </code>;
     }
-});
+}
 
 export const with_proxy_ports = Component=>{
     const port_select = data=>function port_select_inner(props){
@@ -198,15 +252,19 @@ export const with_www_api = Component=>{
         componentDidMount(){
             this.setdb_on('head.defaults', defaults=>{
                 if (defaults)
-                    this.setState({www_api: defaults.www_api});
+                {
+                    this.setState({
+                        www_api: defaults.www_api,
+                        www_help: defaults.www_help
+                    });
+                }
             });
         }
         render(){
-            let www_api = 'https://luminati.io';
-            if (this.state.www_api)
-                www_api = this.state.www_api;
+            let _www_api = this.state.www_api || www_api;
+            let _www_help = this.state.www_help || www_help;
             return React.createElement(Component,
-                {...this.props, www_api});
+                {...this.props, www_api: _www_api, www_help: _www_help});
         }
     }
     return With_www_api;
@@ -239,28 +297,26 @@ export const Form_controller = props=>{
     return <Input {...props}/>;
 };
 
-export const Copy_btn = with_tt(['Copy to clipboard', 'Copy', 'Copied!'],
-class Copy_btn extends Pure_component {
+export class Copy_btn extends Pure_component {
     textarea = React.createRef();
     btn = React.createRef();
     refreshTooltip(){
         $(this.btn.current)
-        .attr('title', this.props.t['Copy to clipboard']).tooltip('fixTitle');
+        .attr('title', t('Copy to clipboard')).tooltip(bsm.fix_title);
     }
     componentDidMount(){ this.refreshTooltip(); }
     componentDidUpdate(){ this.refreshTooltip(); }
     copy = ()=>{
-        const {t} = this.props;
         const txt = this.textarea.current;
         const area = $(txt)[0];
         area.value = this.props.val;
         area.select();
         try {
             document.execCommand('copy');
-            $(this.btn.current).attr('title', t['Copied!'])
-            .tooltip('fixTitle')
-            .tooltip('show').attr('title', t['Copy to clipboard'])
-            .tooltip('fixTitle');
+            $(this.btn.current).attr('title', t('Copied!'))
+            .tooltip(bsm.fix_title)
+            .tooltip('show').attr('title', t('Copy to clipboard'))
+            .tooltip(bsm.fix_title);
         } catch(e){
             this.etask(function*(){
                 yield report_exception(e, 'common.Copy_btn.copy');
@@ -280,47 +336,37 @@ class Copy_btn extends Pure_component {
             style={{position: 'fixed', top: '-1000px'}}/>
         </div>;
     }
-});
-
-export class Cm_wrapper extends Pure_component {
-    componentDidMount(){
-        const opt = {mode: 'javascript'};
-        if (this.props.readonly)
-            opt.readOnly = 'nocursor';
-        this.cm = codemirror.fromTextArea(this.textarea, opt);
-        this.cm.on('change', this.on_cm_change);
-        this.cm.setSize('100%', '100%');
-        this.cm.doc.setValue(this.props.val||'');
-    }
-    componentDidUpdate(prev_props){
-        if (prev_props.val!=this.props.val &&
-            this.cm.doc.getValue()!=this.props.val)
-        {
-            this.cm.doc.setValue(this.props.val||'');
-        }
-    }
-    on_cm_change = cm=>{
-        const new_val = cm.doc.getValue();
-        if (new_val==this.props.val)
-            return;
-        this.props.on_change(new_val);
-    };
-    set_ref = ref=>{ this.textarea = ref; };
-    render(){
-        return <div className="code_mirror_wrapper">
-          <Copy_btn val={this.props.val}/>
-          <textarea ref={this.set_ref}/>
-        </div>;
-    }
 }
+
+export const Cm_wrapper = ({val, readonly, on_change})=>
+<div className="code_mirror_wrapper">
+    <Copy_btn val={val}/>
+    <Js_editor value={val} editable={!readonly} on_change={on_change} />
+</div>;
+
+export const Faq_link = with_www_api(props=>{
+    const click = ()=>{
+        let url = props.url;
+        if (!url)
+        {
+            const article = props.article || lpm_faq_article;
+            const anchor = props.anchor ? `#${props.anchor}` : '';
+            url = `${props.www_help}/${article}${anchor}`;
+        }
+        window.open(url, '_blank');
+    };
+    return <Tooltip title={t('Read more')}>
+      <span onClick={click} className="fa fa-question faq_link"/>
+    </Tooltip>;
+});
 
 export const Note = props=>
     <div className="note">
       <span>{props.children}</span>
     </div>;
 
-export const Field_row_raw = ({disabled, note, animated, ...props})=>{
-    const classes = classnames('field_row', {disabled, note});
+export const Field_row_raw = ({disabled, animated, ...props})=>{
+    const classes = classnames('field_row', {disabled});
     const inner_classes = classnames('field_row_inner', props.inner_class_name,
         {animated});
     return <div className="field_row_wrapper">
@@ -333,14 +379,18 @@ export const Field_row_raw = ({disabled, note, animated, ...props})=>{
 };
 
 export const Labeled_controller = props=>
-    <Field_row_raw disabled={props.disabled} note={props.note}
-      animated={props.animated} inner_style={props.field_row_inner_style}>
-      <T>{t=><React.Fragment>
+    <Field_row_raw
+      disabled={props.disabled}
+      animated={props.animated}
+      inner_style={props.field_row_inner_style}>
         <div className="desc" style={props.desc_style}>
           <Tooltip title={t(props.tooltip)}>{t(props.label)}</Tooltip>
+          {props.faq && <Faq_link article={props.faq.article}
+                anchor={props.faq.anchor} url={props.faq.url}/>}
         </div>
         <div>
           <div className="field" data-tip data-for={props.id+'tip'}>
+            {props.prefix && <span className="prefix">{t(props.prefix)}</span>}
             {props.children ||
               <Form_controller disabled={props.disabled} {...props}/>
             }
@@ -354,7 +404,6 @@ export const Labeled_controller = props=>
           </div>
           {props.note && <Note>{t(props.note)}</Note>}
         </div>
-      </React.Fragment>}</T>
     </Field_row_raw>;
 
 export const Checkbox = props=>
@@ -398,26 +447,26 @@ export const Link_icon = props=>{
     const icon = img
         ? <div className="img_icon"
             style={{backgroundImage: `url(${img})`}}></div>
-        : <i className={classnames('glyphicon', 'glyphicon-'+id)}/>;
-    return <T>{t=><Tooltip title={t(tooltip)} key={id}>
+        : <i className={classnames('fa', 'fa-'+id)}/>;
+    return <Tooltip title={t(tooltip)} key={id}>
       <span className={classnames('link', 'icon_link', classes)}
         onClick={on_click}>
         {icon}
       </span>
-    </Tooltip>}</T>;
+    </Tooltip>;
 };
 
 export const Add_icon = ({click, tooltip})=>
     <Tooltip title={tooltip}>
       <span className="link icon_link top right add_header" onClick={click}>
-        <i className="glyphicon glyphicon-plus"/>
+        <i className="fa fa-plus"/>
       </span>
     </Tooltip>;
 
 export const Remove_icon = ({click, tooltip})=>
     <Tooltip title={tooltip}>
       <span className="link icon_link top" onClick={click}>
-        <i className="glyphicon glyphicon-trash"/>
+        <i className="fa fa-trash"/>
       </span>
     </Tooltip>;
 
@@ -438,19 +487,17 @@ export const Logo = with_www_api(class Logo extends Pure_component {
     }
 });
 
-export const any_flag = <T>{t=>
-      <Tooltip title={t('Any')}>
-        <span>
-          <img src="/img/flag_any_country.svg" style={{height: 18}}/>
-          <span className="lit" style={{marginLeft: 2}}>{t('Any')}</span>
-        </span>
-      </Tooltip>
-    }</T>;
+export const any_flag = props=><Tooltip title={t('Any')}>
+    <span>
+      <img src="/img/flag_any_country.svg" style={{height: 18}}/>
+        <span className="lit" style={{marginLeft: 2}}>{t('Any')}</span>
+      </span>
+    </Tooltip>;
 
 export const flag_with_title = (country, title, tooltip)=>{
     return <Tooltip title={tooltip||country.toUpperCase()}>
       <span>
-        <span className={'flag-icon flag-icon-'+country}/>
+        <span className={'fi fi-'+country}/>
         <span className="lit">{title}</span>
       </span>
     </Tooltip>;
@@ -461,7 +508,7 @@ export const Preset_description = ({preset, rule_clicked})=>{
         return null;
     const desc = presets.get(preset).subtitle.replace(/ +(?= )/g, '')
         .replace(/\n /g, '\n');
-    return <div><div className="desc">{desc}</div></div>;
+    return <div><div className="desc"><T>{desc}</T></div></div>;
 };
 
 export const Ext_tooltip = with_www_api(props=>
@@ -471,7 +518,7 @@ export const Ext_tooltip = with_www_api(props=>
           target="_blank"
           rel="noopener noreferrer"
           href={`${props.www_api}/cp/zones`}>
-            proxies by Luminati network
+            proxies by Bright Data network
         </a>
     </div>);
 
@@ -492,8 +539,7 @@ export const No_zones = with_www_api(class No_zones extends Pure_component {
         if (!this.state.settings)
             return null;
         const link_props = this.state.settings.zagent && window.parent ?
-            {onClick: ()=>window.parent.postMessage('no_zones',
-                this.props.www_api)} :
+            {onClick: ()=>CP_ipc.post('no_zones')} :
             {target: '_blank', rel: 'noopener noreferrer',
                 href: `${this.props.www_api}/cp/zones`};
         return <div>
@@ -511,3 +557,22 @@ export const Toolbar_button = props=>
       onClick={props.on_click}/>
   </Tooltip>;
 
+export const Alert = props=>{
+    const [close_tm, set_close_tm] = useState(null);
+    useEffect(()=>{
+        const tm = setTimeout(()=>props.on_close(),
+            props.duration||10*date.ms.SEC);
+        set_close_tm(tm);
+        return ()=>{ clearTimeout(tm); };
+    }, []);
+    return <RB_Alert
+        className="alert_wrapper"
+        variant={props.variant}
+        dismissible={props.dismissible}
+        transition={false}
+        closeLabel="Close"
+        onClose={()=>{ clearTimeout(close_tm); props.on_close(); }}>
+        {props.heading && <RB_Alert.Heading>{props.heading}</RB_Alert.Heading>}
+        {props.text && <div>{props.text}</div>}
+    </RB_Alert>;
+};

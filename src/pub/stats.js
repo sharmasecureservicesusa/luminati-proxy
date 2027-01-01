@@ -2,20 +2,24 @@
 'use strict'; /*jslint react:true, es6:true*/
 import React from 'react';
 import {withRouter} from 'react-router-dom';
-import {status_codes} from './util.js';
-import ajax from '../../util/ajax.js';
+import filesaver from 'file-saver';
+import React_tooltip from 'react-tooltip';
 import etask from '../../util/etask.js';
-import {Tooltip_bytes, Loader_small, Toolbar_button} from './common.js';
-import Tooltip from './common/tooltip.js';
 import Pure_component from '/www/util/pub/pure_component.js';
 import setdb from '../../util/setdb.js';
+import {capitalize} from '../../util/string.js';
+import {to_blob} from '../../util/csv.js';
+import Tooltip from './common/tooltip.js';
 import {T} from './common/i18n.js';
-import React_tooltip from 'react-tooltip';
+import {status_codes, bytes_format} from './util.js';
+import {Tooltip_bytes, Loader_small, Toolbar_button} from './common.js';
+import ws from './ws.js';
+import {main as Api} from './api.js';
 
 export const Logs_context = React.createContext(true);
 
 export class Stats extends Pure_component {
-    state = {stats: {}, toggling: false};
+    state = {stats: {}};
     componentDidMount(){
         this.setdb_on('head.recent_stats', stats=>{
             if (stats)
@@ -23,45 +27,25 @@ export class Stats extends Pure_component {
         });
         this.setdb_on('head.settings', s=>{
             if (s)
-                this.setState({request_stats: s.request_stats});
-        });
-        this.setdb_on('head.save_settings', save_settings=>{
-            this.save_settings = save_settings;
-            if (typeof this.saved_stats=='boolean')
-            {
-                this.toggle_stats(this.saved_stats);
-                delete this.saved_stats;
-            }
+                this.setState({show: s.request_stats});
         });
     }
-    toggle_stats = val=>{
-        if (!this.save_settings)
-        {
-            this.saved_stats = val;
-            return;
-        }
-        const _this = this;
-        this.setState({toggling: true});
-        this.etask(function*(){
-            this.on('finally', ()=>_this.setState({toggling: false}));
-            yield _this.save_settings({request_stats: val});
-        });
-    };
+    toggle_stats = show=>this.setState({show});
     render(){
-        const {toggling, request_stats, stats} = this.state;
-        if (request_stats!==undefined && !request_stats)
+        const {show, stats} = this.state;
+        if (show!==undefined && !show)
         {
-            return <Stats_off_btn turn_on_stats={()=>this.toggle_stats(true)}
-              disabled={toggling}/>;
+            return <Stats_off_btn
+              turn_on_stats={()=>this.toggle_stats(true)}/>;
         }
         return <div className="stats_wrapper">
               <div className="stats_panel cp_panel vbox">
                 <Header_panel stats={stats}
                   disable_stats={()=>this.toggle_stats(false)}/>
-                {!request_stats &&
+                {!show &&
                   <Loader_small show loading_msg="Loading..."/>
                 }
-                {request_stats && <React.Fragment>
+                {show && <React.Fragment>
                   <Stat_table stats={stats} tooltip="Status code"
                     style={{flex: 1, overflowY: 'auto'}}
                     row_key="status_code" logs="code" title="Code"/>
@@ -85,26 +69,23 @@ const Header_panel = props=>
   </div>;
 
 const Stats_off_btn = props=>
-  <Tooltip title="Recent stats are disabled. Click here to turn it on again"
+  <Tooltip title="Show recent stats"
     placement="left">
     <button className="enable_btn enable_btn_stats" disabled={props.disabled}
       onClick={props.turn_on_stats}>
-      <i className="glyphicon glyphicon-chevron-left"/>
+      <i className="fa fa-chevron-left"/>
     </button>
   </Tooltip>;
 
 const Empty_row = ()=>
     <tr className="empty_row">
-      <td>—</td><td>—</td><td>—</td><td>—</td>
+      <td>{'—'}</td><td>{'—'}</td><td>{'—'}</td><td>{'—'}</td>
     </tr>;
 
 // XXX krzysztof: merge with enable_ssl in har/viewer.js
 const enable_ssl_click = port=>etask(function*(){
-    yield window.fetch('/api/enable_ssl', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-    });
-    const proxies = yield ajax.json({url: '/api/proxies_running'});
+    yield Api.json.post('enable_ssl');
+    const proxies = yield Api.json.get('proxies_running');
     setdb.set('head.proxies_running', proxies);
 });
 
@@ -271,9 +252,32 @@ Row.WrappedComponent.contextType = Logs_context;
 class Toolbar extends Pure_component {
     clear = ()=>{
         this.etask(function*(){
-            yield ajax({url: '/api/logs_reset'});
+            yield Api.put('logs_reset');
             setdb.emit_path('head.har_viewer.reset_reqs');
         });
+    };
+    download_csv = key=>{
+        if (typeof key!='string' || !key)
+        {
+            ws.post_event('Download Statistic');
+            this.download_csv('status_code');
+            this.download_csv('hostname');
+            this.download_csv('protocol');
+            return;
+        }
+        const stats = this.props.stats[key] || [];
+        if (key=='hostname')
+            key = 'domain';
+        else if (key=='status_code')
+            key = 'code';
+        const titles = [[capitalize(key), 'Total BW', 'Saved BW', 'Requests']];
+        const data = titles.concat(stats.map(s=>[
+            s.key,
+            bytes_format(s.in_bw+s.out_bw),
+            s.bypass_bw||'–',
+            s.reqs||'–'
+        ]));
+        filesaver.saveAs(to_blob(data), 'pm_stats_'+key+'.csv');
     };
     render(){
         return <div className="toolbar">
@@ -281,7 +285,9 @@ class Toolbar extends Pure_component {
                 success={this.props.stats.success}/>
               <Toolbar_button id="remove" tooltip="Clear"
                 on_click={this.clear}/>
-              <Toolbar_button id="arrow_down" tooltip="Disable"
+              <Toolbar_button id="download" tooltip="Download CSV"
+                on_click={this.download_csv}/>
+              <Toolbar_button id="arrow_down" tooltip="Hide"
                 placement="left" on_click={this.props.disable_stats}/>
             </div>;
     }

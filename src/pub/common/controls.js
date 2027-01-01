@@ -1,24 +1,23 @@
 // LICENSE_CODE ZON ISC
-'use strict'; /*jslint react:true*/
+'use strict'; /*jslint react:true, es9:true*/
 import React from 'react';
 import Pure_component from '/www/util/pub/pure_component.js';
 import React_select from 'react-select/creatable';
 import React_tooltip from 'react-tooltip';
 import {withRouter} from 'react-router-dom';
 import classnames from 'classnames';
-import {Netmask} from 'netmask';
 import {Typeahead} from 'react-bootstrap-typeahead';
-import codemirror from 'codemirror/lib/codemirror';
-import 'codemirror/mode/javascript/javascript';
-import 'codemirror/lib/codemirror.css';
 import zurl from '../../../util/url.js';
+import {Ext_tooltip} from '../common.js';
+import {Theme_context} from '../theme.js';
+import {Netmask} from './netmask.js';
+import {Json_editor} from './editor/';
 import Tooltip from './tooltip.js';
 import {T} from './i18n.js';
-import {Ext_tooltip} from '../common.js';
 import Zone_description from './zone_desc.js';
 import {Modal_dialog} from './modals.js';
 import Toggle_on_off from './toggle_on_off.js';
-import {get_plan_product, network_types} from './network_types.js';
+import {get_plan_network, network_types} from './network_types.js';
 import 'react-bootstrap-typeahead/css/Typeahead.css';
 const ANY_IP = '0.0.0.0/0';
 
@@ -112,36 +111,48 @@ export class Pins extends Pure_component {
         const {pending, disabled, pins} = this.state;
         const pending_btn_title = `Add recent IPs (${pending.length})`;
         const has_any = pins.find(p=>p.val==ANY_IP);
+        const shown_pins = pins.filter(p=>!has_any || p.val==ANY_IP);
         return <div className="pins_field">
-              <div className="pins">
-                {pins.map(p=>
-                  <Pin key={p.id} update_pin={this.update_pin} id={p.id}
-                    set_edit={this.set_edit} edit={p.edit}
-                    exact={this.props.exact} save_pin={this.save_pin}
-                    show_any={!this.props.no_any && !has_any}
-                    remove={this.remove} disabled={p.disabled}>
-                    {p.val}
-                  </Pin>
-                )}
-              </div>
-              <T>{t=><Pin_btn title={t('Add IP')}
-                tooltip={t('Add new IP to the list')}
-                on_click={this.add_empty_pin} disabled={disabled}/>}</T>
-              {!!pending.length && !disabled &&
-                <Pin_btn on_click={this.open_modal} title={pending_btn_title}/>
-              }
-              <Modal_dialog title="Add recent IPs"
-                open={this.state.modal_open}
-                ok_clicked={this.dismiss_modal} no_cancel_btn>
-                {pending.map(ip=>
-                  <Add_pending_btn key={ip} ip={ip}
-                    add_pin={this.add_pin}/>
-                )}
-                {!pending.length &&
-                  <span>No more pending IPs to whitelist</span>
-                }
-              </Modal_dialog>
-            </div>;
+          <div className="pins">
+            {shown_pins.map(p=>
+              <Pin
+                key={p.id}
+                update_pin={this.update_pin}
+                id={p.id}
+                set_edit={this.set_edit}
+                edit={p.edit}
+                exact={this.props.exact}
+                save_pin={this.save_pin}
+                show_any={!this.props.no_any && !has_any}
+                remove={this.remove} disabled={p.disabled}>
+                {p.val}
+              </Pin>
+            )}
+          </div>
+          <T>{t=>
+            <Pin_btn
+              title={t('Add IP')}
+              on_click={this.add_empty_pin}
+              disabled={disabled||has_any}
+              tooltip={has_any&&t('Any IP already whitelisted, no need to add'
+                +' specific IPs.')}
+            />
+          }</T>
+          {!!pending.length && !disabled &&
+            <Pin_btn on_click={this.open_modal} title={pending_btn_title}/>
+          }
+          <Modal_dialog title="Add recent IPs"
+            open={this.state.modal_open}
+            ok_clicked={this.dismiss_modal} no_cancel_btn>
+            {pending.map(ip=>
+              <Add_pending_btn key={ip} ip={ip}
+                add_pin={this.add_pin}/>
+            )}
+            {!pending.length &&
+              <span>No more pending IPs to whitelist</span>
+            }
+          </Modal_dialog>
+        </div>;
     }
 }
 
@@ -197,30 +208,30 @@ class Pin extends Pure_component {
     get_label = ip=>ip==ANY_IP ? 'any' : ip;
     render(){
         const {children, edit, disabled, show_any} = this.props;
-        const input_classes = classnames({hidden: !edit});
+        const input_classes = classnames({'d-none': !edit});
         return <div className={classnames('pin', {active: edit, disabled})}
-            onBlur={this.on_blur}>
-              {!disabled &&
-                <div className="x" onClick={this.remove}>
-                <div className="glyphicon glyphicon-remove"/>
-              </div>}
-              <div className="content" onClick={this.edit}>
-                {!edit && this.get_label(children)}
-                <input ref={this.input} type="text" value={children}
-                  onChange={this.on_change} className={input_classes}
-                  onKeyUp={this.key_up}/>
-              </div>
-              {edit && show_any &&
-                <button className="any" onClick={this.on_any_click}>
-                    <T>any</T>
-                </button>
-              }
-              {edit &&
-                <div className="v">
-                  <div className="glyphicon glyphicon-ok"/>
-                </div>
-              }
-            </div>;
+          onBlur={this.on_blur}>
+          {!disabled &&
+            <div className="x" onClick={this.remove}>
+            <div className="fa fa-times"/>
+          </div>}
+          <div className="content" onClick={this.edit}>
+            {!edit && this.get_label(children)}
+            <input ref={this.input} type="text" value={children}
+              onChange={this.on_change} className={input_classes}
+              onKeyUp={this.key_up}/>
+          </div>
+          {edit && show_any &&
+            <button className="any" onClick={this.on_any_click}>
+                <T>any</T>
+            </button>
+          }
+          {edit &&
+            <div className="v">
+              <div className="fa fa-check"/>
+            </div>
+          }
+        </div>;
     }
 }
 
@@ -229,7 +240,7 @@ export const Pin_btn = ({on_click, title, tooltip, disabled})=>
       <button className="btn btn_lpm btn_lpm_small add_pin"
         onClick={on_click} disabled={disabled}>
         {title}
-        <i className="glyphicon glyphicon-plus"/>
+        <i className="fa fa-plus"/>
       </button>
     </Tooltip>;
 
@@ -242,12 +253,14 @@ export class Select_status extends Pure_component {
     };
     on_change = e=>this.props.on_change_wrapper(e && e.value || '');
     render(){
-        return <T>{t=><Select_multiple {...this.props}
-              class_name="status"
-              options={this.status_types.map(v=>this.value_to_option(t, v))}
-              on_change={this.on_change}
-              validation={v=>!!v}
-              value_to_option={this.value_to_option.bind(this, t)}/>}</T>;
+        return <T>{t=><Select_multiple
+          {...this.props}
+          class_name="status"
+          options={this.status_types.map(v=>this.value_to_option(t, v))}
+          on_change={this.on_change}
+          validation={v=>!!v}
+          value_to_option={this.value_to_option.bind(this, t)}
+        />}</T>;
     }
 }
 
@@ -257,8 +270,8 @@ export class Select_number extends Pure_component {
         if (!this.props.data)
             return this.opt_from_range();
         if (this.props.data[0] && this.props.data[0].value!==undefined)
-            return this.props.data.map(d=>d.value);
-        return this.props.data;
+            return this.props.data.map(d=>d.value).filter(Boolean);
+        return this.props.data.filter(d=>d?.value);
     };
     value_to_option = value=>{
         if (value && value.label)
@@ -292,16 +305,19 @@ export class Select_number extends Pure_component {
     render(){
         const data = this._get_data();
         const options = data.map(this.value_to_option);
-        return <Select_multiple {...this.props}
-              options={options}
-              on_change={this.on_change}
-              validation={this.validation}
-              value_to_option={this.value_to_option}
-              no_options_message={()=>'You can use only numbers here'}/>;
+        return <Select_multiple
+          {...this.props}
+          options={options}
+          on_change={this.on_change}
+          validation={this.validation}
+          value_to_option={this.value_to_option}
+          no_options_message={()=>'You can use only numbers here'}
+        />;
     }
 }
 
 export class Select_multiple extends Pure_component {
+    static contextType = Theme_context;
     styles = {
         clearIndicator: base=>({
             ...base,
@@ -311,11 +327,9 @@ export class Select_multiple extends Pure_component {
             ...base,
             padding: '1px',
         }),
-        option: (base, state)=>({
+        option: base=>({
             ...base,
             padding: '2px 12px',
-            backgroundColor: state.isFocused ? '#f5f5f5' : 'white',
-            color: '#004d74',
         }),
         control: (_, state)=>({
             alignItems: 'center',
@@ -323,29 +337,46 @@ export class Select_multiple extends Pure_component {
             height: 32,
             borderRadius: 3,
             border: 'solid 1px',
-            borderColor: state.isFocused ? '#004d74' :
-                state.isDisabled ? '#e0e9ee' : '#ccdbe3',
-            backgroundColor: state.isDisabled ? '#f5f5f5;' : 'white',
-        }),
-        singleValue: (base, state)=>({
-            ...base,
-            color: state.isDisabled ? '#8e8e8e' : '#004d74',
+            borderColor: state.isFocused ? 'var(--bs-secondary-color)' :
+                state.isDisabled ? 'var(--bs-secondary-bg)'
+                : 'var(--cp-border)',
         }),
     };
     render(){
-        return <React_select styles={this.styles}
-            className={classnames('select_multiple', this.props.class_name)}
-            isClearable
-            noOptionsMessage={this.props.no_options_message}
-            classNamePrefix="react_select"
-            value={this.props.value_to_option(this.props.val)}
-            onChange={this.props.on_change}
-            options={this.props.options}
-            isValidNewOption={this.props.validation}
-            pageSize={9}
-            placeholder={this.props.placeholder}
-            blurInputOnSelect={true}
-            isDisabled={this.props.disabled}/>;
+        return <React_select
+          theme={this.context.theme=='dark' ? theme=>({
+                ...theme,
+                colors: {
+                     primary: 'var(--cp-border)',
+                    primary25: 'var(--cp-dark)',
+                    primary50: 'var(--cp-dark)',
+                    neutral0: 'var(--bs-body-bg)',
+                    neutral5: 'var(--bs-secondary-bg)',
+                    neutral10: 'var(--bs-tertiary-bg)',
+                    neutral20: 'var(--cp-border)',
+                    neutral30: 'var(--bs-border-color)',
+                    neutral40: 'var(--bs-secondary-color)',
+                    neutral50: 'var(--bs-secondary-color)',
+                    neutral60: 'var(--bs-secondary-color)',
+                    neutral70: 'var(--bs-secondary-color)',
+                    neutral80: 'var(--bs-body-color)',
+                    neutral90: 'var(--bs-body-color)',
+                },
+          }) : theme=>({...theme})}
+          styles={this.styles}
+          className={classnames('select_multiple', this.props.class_name)}
+          isClearable
+          noOptionsMessage={this.props.no_options_message}
+          classNamePrefix="react_select"
+          value={this.props.value_to_option(this.props.val)}
+          onChange={this.props.on_change}
+          options={this.props.options}
+          isValidNewOption={this.props.validation}
+          pageSize={9}
+          placeholder={this.props.placeholder}
+          blurInputOnSelect={true}
+          isDisabled={this.props.disabled}
+        />;
     }
 }
 
@@ -355,9 +386,11 @@ export class Yes_no extends Pure_component {
     };
     render(){
         return <Toggle_on_off
-            val={this.props.val}
-            on_click={this.toggle_active}
-            disabled={this.props.disabled}/>;
+          val={this.props.val}
+          on_click={this.toggle_active}
+          disabled={this.props.disabled}
+          class_name={this.props.class_name}
+        />;
     }
 }
 
@@ -446,19 +479,12 @@ export class Regex extends Pure_component {
 
 export class Json extends Pure_component {
     state = {};
-    componentDidMount(){
-        this.cm = codemirror.fromTextArea(this.textarea, {mode: 'javascript'});
-        this.cm.on('change', this.on_cm_change);
-        this.cm.setSize('auto', '100%');
-        this.cm.doc.setValue(this.props.val);
-    }
-    on_cm_change = cm=>{
-        const new_val = cm.doc.getValue();
+    on_cm_change = val=>{
         let correct = true;
-        try { JSON.parse(new_val); }
+        try { JSON.parse(val); }
         catch(e){ correct = false; }
         if (correct)
-            this.props.on_change_wrapper(new_val);
+            this.props.on_change_wrapper(val);
         this.setState({correct});
     };
     set_ref = ref=>{ this.textarea = ref; };
@@ -467,7 +493,11 @@ export class Json extends Pure_component {
             {error: !this.state.correct});
         return <Tooltip title={this.props.tooltip}>
           <div className={classes}>
-            <textarea ref={this.set_ref}/>
+            <Json_editor
+                value={this.props.val}
+                on_change={this.on_cm_change}
+                setup={false}
+            />
           </div>
         </Tooltip>;
     }
@@ -479,8 +509,10 @@ export class Url_input extends Pure_component {
         this.state = {url: props.val, valid: true};
     }
     on_url_change = (url, id)=>{
-        const valid = zurl.is_valid_url(url);
-        if (valid)
+        // XXX egor: always call on_change
+        const valid = this.props.allow_empty_url && !url
+            || zurl.is_valid_url(url);
+        if (this.props.allow_bad_url_change || valid)
             this.props.on_change_wrapper(url, id);
         this.setState({url, valid});
     };
@@ -522,7 +554,6 @@ export const Typeahead_wrapper = props=>{
         options={translate(t, props.data)}
         maxResults={10}
         disabled={props.disabled}
-        selectHintOnEnter
         onChange={on_change_wrapper}
         selected={get_selected(t, props.val)}
         onInputChange={props.on_input_change}
@@ -545,8 +576,9 @@ export const Select = props=>{
             props.on_change_wrapper(val);
     };
     const conf = (props.data||[]).find(c=>c.value==props.val);
-    return <Tooltip key={props.val} title={conf&&conf.tooltip||''}>
-      <T>{t=><select value={''+props.val}
+    const val = props.val||props.default;
+    return <Tooltip key={val} title={conf&&conf.tooltip||''}>
+        <T>{t=><select value={''+val}
         onChange={e=>update(e.target.value)}
         disabled={props.disabled}>
         {props.with_categories && props.data.map(i=>
@@ -578,15 +610,17 @@ export const Input = props=>{
         if (props.on_change_wrapper)
             props.on_change_wrapper(val, props.id);
     };
-    return <T>{t=><input style={props.style}
-          type={props.type}
-          value={props.val}
-          disabled={props.disabled}
-          onChange={e=>update(e.target.value)}
-          className={props.className}
-          placeholder={t(props.placeholder)}
-          onBlur={props.on_blur}
-          onKeyUp={props.on_key_up}/>}</T>;
+    return <T>{t=><input
+      style={props.style}
+      type={props.type}
+      value={props.val}
+      disabled={props.disabled}
+      onChange={e=>update(e.target.value)}
+      className={props.className}
+      placeholder={t(props.placeholder)}
+      onBlur={props.on_blur}
+      onKeyUp={props.on_key_up}
+    />}</T>;
 };
 
 export const Select_zone = withRouter(
@@ -610,7 +644,7 @@ class Select_zone extends Pure_component {
         for (let n in network_types)
         {
             const data = this.state.zones.zones
-                .filter(z=>get_plan_product(z.plan)==n).map(format);
+                .filter(z=>get_plan_network(z.plan)==n).map(format);
             if (data.length)
                 items.push({category: network_types[n].label, data});
         }

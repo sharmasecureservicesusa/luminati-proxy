@@ -2,11 +2,11 @@
 'use strict'; /*jslint react:true*/
 import React from 'react';
 import Pure_component from '/www/util/pub/pure_component.js';
-import Tooltip from './tooltip.js';
 import {get_static_country} from '../util.js';
 import {flag_with_title, any_flag} from '../common.js';
-import {T} from './i18n.js';
-import {get_plan_product, network_types} from './network_types.js';
+import Tooltip from './tooltip.js';
+import {t} from './i18n.js';
+import {get_plan_network, network_types} from './network_types.js';
 import '../css/zone_desc.less';
 
 export default class Zone_description extends Pure_component {
@@ -32,29 +32,34 @@ export default class Zone_description extends Pure_component {
         if (plan.pool_ip_type)
             plan.type = plan.pool_ip_type;
         const static_country = get_static_country({zone: zone_name}, zones);
-        let c = any_flag;
+        let c = any_flag();
         if (static_country && static_country!='any' && static_country!='*')
             c = flag_with_title(static_country, static_country.toUpperCase());
-        const plan_type = get_plan_product(plan);
-        return <T>{t=><div className="zone_settings">
-              <ul className="bullets">
-                <Zone_bullet atr="Network type"
-                  tip="The network accessible by this zone">
-                  <Tooltip title={t(network_types[plan_type].tooltip)}>
-                    {t(network_types[plan_type].label)}
-                  </Tooltip>
-                </Zone_bullet>
-                <Zone_domains_bullet atr="IP exclusivity" plan={plan}
-                  show={plan.ips_type!==undefined} t={t}/>
-                <Zone_bullet atr="Country" tip="Allowed country">
-                  {t(c)}</Zone_bullet>
-                <Zone_bullet show={plan.ips!==undefined} atr="Number of IPs">
-                  {plan.ips}</Zone_bullet>
-                <Zone_bullet atr="Permissions" tip="Set of permissions">
-                  <Perm_icons perm_list={zone.perm.split(' ')} plan={plan}/>
-                </Zone_bullet>
-              </ul>
-            </div>}</T>;
+        const plan_network = get_plan_network(plan);
+        let network_desc = network_types[plan_network];
+        if (!network_desc)
+            network_desc = network_types.fallback;
+        return <div className="zone_settings">
+          <ul className="bullets">
+            <Zone_bullet atr="Network type"
+              tip="The network accessible by this zone">
+              <Tooltip title={t(network_desc.tooltip)}>
+                {t(network_desc.label)}
+              </Tooltip>
+            </Zone_bullet>
+            <Zone_domains_bullet atr="IP exclusivity" plan={plan}
+              show={plan.ips_type!==undefined} t={t}/>
+            <Zone_bullet atr="Country" tip="Allowed country">
+              {c}
+            </Zone_bullet>
+            <Zone_bullet show={plan.ips!==undefined} atr="Number of IPs">
+              {plan.ips}
+            </Zone_bullet>
+            <Zone_bullet atr="Permissions" tip="Set of permissions">
+              <Perm_icons perm_list={zone.perm.split(' ')} plan={plan}/>
+            </Zone_bullet>
+          </ul>
+        </div>;
     }
 }
 
@@ -65,20 +70,20 @@ class Zone_domains_bullet extends Pure_component {
         selective: 'Exclusive domains',
     };
     render(){
-        const {atr, show, plan, t} = this.props;
+        const {atr, show, plan} = this.props;
         const domains = (plan.domain_whitelist||'').split(' ').filter(Boolean);
         return <React.Fragment>
-              <Zone_bullet atr={atr} show={show}>
-                {t(this.ips_types[plan.ips_type])}
-              </Zone_bullet>
-              {!!domains.length &&
-                <div className="domains_list">{domains.map(d=>
-                  <Tooltip key={d} title={d}>
-                    <span className="domain">{d}</span>
-                  </Tooltip>)}
-                </div>
-              }
-            </React.Fragment>;
+          <Zone_bullet atr={atr} show={show}>
+            {t(this.ips_types[plan.ips_type])}
+          </Zone_bullet>
+          {!!domains.length &&
+            <div className="domains_list">{domains.map(d=>
+              <Tooltip key={d} title={d}>
+                <span className="domain">{d}</span>
+              </Tooltip>)}
+            </div>
+          }
+        </React.Fragment>;
     }
 }
 
@@ -88,13 +93,14 @@ class Perm_icons extends Pure_component {
         residential: 'Residential IPs',
         country: 'Country resolution',
         state: 'Residential IPs - State resolution',
-        data_center: 'Data center IPs',
+        data_center: 'Data Center IPs',
         static_res: 'Static residential IPs',
         asn: 'Residential IPs - "Autonomous System Number" (ASN) resolution',
         city: 'Residential IPs - City resolution',
+        zip: 'Residential IPs - Zip code resolution',
         mobile: 'Mobile IPs',
     };
-    perm_icons = ['country', 'state', 'asn', 'city', 'vip'];
+    perm_icons = ['country', 'state', 'asn', 'city', 'vip', 'zip'];
     render(){
         const {perm_list} = this.props;
         if (!perm_list||!perm_list.length)
@@ -111,13 +117,11 @@ class Perm_icons extends Pure_component {
             icons.unshift('residential');
         else if (perm.route_dedicated)
             icons.unshift('data_center');
-        return <T>{t=>
-              <div>{icons.map(_perm=>
-                <Tooltip key={_perm} title={t(this.prem_tooltips[_perm])}>
-                  <div className={'perm_icon '+_perm}/>
-                </Tooltip>)}
-              </div>
-            }</T>;
+        return <div>{icons.map(_perm=>
+              <Tooltip key={_perm} title={t(this.prem_tooltips[_perm])}>
+                <div className={'perm_icon '+_perm}/>
+              </Tooltip>)}
+            </div>;
     }
 }
 
@@ -126,12 +130,10 @@ const Zone_bullet = ({tip, show, atr, children})=>{
         show = true;
     if (!show)
         return null;
-    return <T>{t=>
-          <li className="pair">
-            <Tooltip title={t(tip)}>
-              <span className="title">{t(atr)}:</span>
-            </Tooltip>
-            <span className="val">{children}</span>
-          </li>
-        }</T>;
+    return <li className="pair">
+        <Tooltip title={t(tip)}>
+          <span className="title">{t(atr)}:</span>
+        </Tooltip>
+        <span className="val">{children}</span>
+      </li>;
 };

@@ -1,9 +1,10 @@
 // LICENSE_CODE ZON ISC
 'use strict'; /*jslint react:true, es6:true*/
+import _ from 'lodash4';
 import React from 'react';
 import semver from 'semver';
-import user_agent_gen from '/www/util/pub/user_agent_gen.js';
 import etask from '../../util/etask.js';
+import {main as Api} from './api.js';
 
 export const bytes_format = (bytes, number)=>{
     if (!bytes||isNaN(parseFloat(bytes))||!isFinite(bytes))
@@ -17,11 +18,6 @@ export const bytes_format = (bytes, number)=>{
     return n+' '+['B', 'KB', 'MB', 'GB', 'TB', 'PB'][number];
 };
 
-export const formatted_user_agents = user_agent_gen.map(u=>({
-    value: u.value,
-    label: u.name,
-}));
-
 const error_desc = [
     // proxy.js
     {
@@ -33,7 +29,7 @@ const error_desc = [
         description: <span/>,
     },
     {
-        regex: /Request is not allowed from peers and sent from super proxy/,
+        regex: /Target site not set as an exclusive domain in zone, request sent from super proxy/,
         description: <span/>,
     },
     {
@@ -105,7 +101,7 @@ const error_desc = [
         regex: /No matching fallback IP/,
         description: <span/>,
     },
-    // zone_util.js disabled_reasons_names
+    // zone_util.js unavail_reasons
     {
         regex: /Wrong customer name/,
         description: <span/>,
@@ -173,14 +169,25 @@ const error_desc = [
     }
 ];
 
-const undescribed_error = (()=>{
-    let executed;
-    return message=>{
-        if (executed)
-            return;
-        executed = true;
-    };
-})();
+export const Clipboard = ()=><textarea className="copy_area"/>;
+Clipboard.copy = text=>{
+    if (!text)
+        return;
+    if (_.get(navigator, 'clipboard.writeText'))
+    {
+        navigator.clipboard.writeText(text);
+        return true;
+    }
+    const textarea = document.querySelector('textarea.copy_area');
+    if (!textarea)
+        return;
+    textarea.value = text;
+    textarea.select();
+    try {
+        document.execCommand('copy');
+        return true;
+    } catch(e){ return void console.log('Unable to copy'); }
+};
 
 export const get_troubleshoot = (body, status_code, headers)=>{
     let title;
@@ -194,21 +201,14 @@ export const get_troubleshoot = (body, status_code, headers)=>{
             +' canceled by the sender (your browser or scraper).'};
     }
     title = (headers.find(h=>
-        h.name=='x-luminati-error'||h.name=='x-lpm-error')||{}).value||'';
+        h.name=='x-brd-error'||h.name=='x-lpm-error')||{}).value||'';
     for (let {regex, description} of error_desc)
     {
         if (regex.test(title))
             return {title, info: description};
     }
-    if (title)
-    {
-        let lpm = (headers.find(h=>h.name=='x-lpm-error')||{}).value||'';
-        let lum = (headers.find(h=>h.name=='x-luminati-error')||{}).value||'';
-        undescribed_error({status_code, title, lpm, lum});
-    }
     return {title, info: ''};
 };
-
 
 export const status_codes = {
     101: 'Switching Protocols',
@@ -274,11 +274,7 @@ export const report_exception = (error, context)=>etask(function*(){
 });
 
 export const perr = (type, message, stack, context)=>etask(function*(){
-    yield window.fetch('/api/perr', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({type, message, stack, context}),
-    });
+    yield Api.json.post('perr', {type, message, stack, context});
 });
 
 export const get_location_port = ()=>window.location.port ||
@@ -306,4 +302,17 @@ export const bind_all = (_this, methods)=>{
 export const is_local = ()=>{
     const {href} = window.location;
     return href.includes('localhost') || href.includes('127.0.0.1');
+};
+
+export const in_cp = ()=>window.location!==window.parent.location;
+
+export const with_zagent_fn = zagent=>Comp=>function with_zagent(props){
+    return <Comp {...props} zagent={zagent} />;
+};
+
+export const to_sentence = text=>_.capitalize(_.startCase(text).toLowerCase());
+
+export const pretty_e = text=>{
+    try { return JSON.stringify(JSON.parse(text), null, '\t'); }
+    catch(e){ return text; }
 };

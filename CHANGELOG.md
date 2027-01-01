@@ -1,5 +1,440 @@
 Proxy manager - Change Log
 
+## 1.684.881 Stable
+- :star: NodeJS installation version updated to 24.22.2
+
+## 1.683.887 Stable
+- :star: Remove query string authentication support for Proxy Manager API
+
+## 1.679.135 Stable
+- :star: Added an option to ignore browser SSL errors
+- :bug: Show a warning when the selected proxy preset is incompatible with the zone
+
+## 1.676.810 Stable
+- :boom: Removed the legacy bundled CA certificate and certificate migration. Proxy Manager now uses only the new bundled CA. Clients that trusted the old CA for SSL analyzing must install and trust the new CA
+- :boom: Changed the default Super Proxy port to 44445
+- :boom: Rule trigger_code sanitization is now enabled by default
+- :star: Added 'POST /api/v2/refresh_sessions' to refresh sessions on multiple proxy ports in one request
+- :bug: Fix proxy examples to use configured port and show a message when no ports are awailable and dropin mode is disabled
+- :bug: Prevent rule sanitizer bypass through aliased global references
+- :bug: Prevent per-user authentication bypass when the password is missing
+
+## 1.670.998 Stable
+- :boom: IMPORTANT: Added the "Use new proxy certificate" setting under General Settings. Users relying on the bundled CA for SSL analyzing must enable this option and install the new CA on their clients before the automatic switch on September 25, 2026 at 14:28:38 UTC.
+- :star: Improved installers download security
+- :bug: Prevent alternative npm registry from persisting after installation
+
+## 1.668.349 Stable
+- :bug: Prevent rule sanitizer bypass for legacy triggers
+
+## 1.667.356 Stable
+- :star: Use cryptographically secure API token generation
+- :star: Improved authentication token security
+- :star: Added Authorization header support for Proxy Manager API
+
+## 1.659.528 Stable
+- :sparkles: Changed 22225 default superproxy proxy to 33335.
+- :sparkles: Removed 22225 superproxy proxy.
+- :sparkles: Added new superproxy port 44445 option.
+
+## 1.644.172 Stable
+- :star: NodeJS installation version updated to 24.13.0
+- :bug: Fix port crash on startup if rules enabled 
+
+## 1.643.828 Stable
+- :sparkles: Added --sanitize_rules flag to statically sanitize rule trigger code
+- :sparkles: Added dark theme support in UI
+- :star: Added --zone_auth_passthru flag to allow passthrough proxy authentication using zone-based usernames
+
+## 1.601.281 Stable
+- :bug: Fix config file prettify
+- :star: Remove 'uuid' dependency
+- :star: Replace 'diacritic' dependency with 'transliteration'
+- :star: Rework UI config editor
+
+## 1.597.450 Stable
+- :bug: Fix upgrade script not changing symlink to new verion
+- :star: Remove 'open' dependency
+- :star: replace json-stable-stringify with fast-safe-stringify
+- :star: Bump got to 14.6.6
+- :star: Bump babel plugins
+
+## 1.578.351 Stable
+- :star: Bump puppeteer to 24.23.1
+
+## 1.570.247 Stable
+- :star: Bump puppeteer to 24.8.2
+- :star: Default pmgr lunch browser viewport to match screen
+
+## 1.564.78 Stable
+- :bug: Fix HAR viewer port/status/protocol filters
+- :bug: Fix 407 on HTTPS reqs with token auth
+
+## 1.560.909 Development Latest
+- :sparkles: Improved request stats ingestion perfomance
+- :star: Change default api domain to brightdata.com
+- :star: Removed api fallback option
+
+## 1.519.10 Development Latest
+- :star: Add port settings option to use proxy port 33335
+
+## 1.517.992 Development Latest
+- :star: Bump bootstrap to 5.x
+- :star: Bump docker npm to 10.9.2
+
+## 1.517.182 Stable
+- :star: Bump bootstrap version
+- :bug: Fix IPs not displayed in 'Select the IPs' modal
+
+## 1.514.763 Stable
+- :star: Bump dependencies versions
+- :bug: Fix login fails with bad_token message if 2fa enabled
+- :bug: Fix logout crashes the process
+
+## 1.512.980 Stable
+- :star: Bump dependencies versions
+- :star: Remove check-node-version dependency
+
+## 1.512.323 Stable
+- :star: Deamon mode using forever instead of pm2
+
+## 1.510.674 Development Latest
+- :star: Remove deprecated request package dependency
+- :star: Check for ReDoS user input
+- :star: Introduce cloud shared banlist
+- :bug: Fixed unban ip handler
+
+## 1.503.964 Development Latest
+- :star: Updated dependencies
+
+## 1.485.258 Stable
+- :star: NodeJS installation version updated to 20.12.1
+
+## 1.481.650 Stable
+- :bug: Fixed migration for new style rules without version specified
+
+## 1.476.196 Stable
+- :star: Add Node option to port OS targeting settings
+
+## 1.467.451 Stable
+- :star: Process bw based on x-brd-debug header
+- :star: Manage socket inactivity timeout in UI settings
+- :star: Update Docker image npm version to 8.6.0
+
+## 1.461.863 Stable
+- :bug: Fixed SSL analyzing when socks5
+
+## 1.457.521 Stable
+- :bug: Fixed json_requester now sending json body
+
+## 1.446.170 Stable
+- :bug: Fix datadog logs integration (upgraded ingestion endpoint)
+
+## 1.443.428 Stable
+- :bug: Fix "add new port" modal unable to click next when overflow
+
+## 1.442.838 Stable
+- :star: Add new rule trigger -- Connection timeout
+
+## 1.440.909 Stable
+- :star: Add apply regex only to target domain option for URL triggered rules
+- :star: Change test domain from lumtest.com to geo.brdtest.com
+- :star: Add tooltip for the HAR viewer icon buttons
+
+## 1.421.780 Stable
+- :star: Introduce api parameter limit control flag
+
+## 1.419.693 Stable
+- :sparkles: Move some api calls to ws
+
+## 1.417.160 Stable
+- :bug: Fix unable to deactivate render port setting via UI
+
+## 1.414.367 Development Latest
+- :bug: Fix unable to deactivate rules via UI
+
+## 1.413.15 Stable
+- :star: Remove deprecated DNS usage
+- :star: Raise min Node version to 14.19.0
+
+## 1.410.597 Stable
+- :bug: Fix handling uninitialized port
+
+## 1.407.3 Stable
+- :bug: Fix Ban IP rules created from UI not apply
+
+## 1.404.754 Stable
+- :bug: Fix UI crash on unknown zone type
+
+## 1.404.212 Stable
+- :bug: Use correct port in intermediary sockets for SSL
+- :bug: Allow Refresh IP rule for request dur actions
+- :star: Default rule action 'Retry with the same IP'
+
+## 1.402.365 Stable
+- :star: Introduce follow redirect port option
+
+## 1.399.639 Stable
+- :bug: Fix mem leak on tls sockets
+- :bug: Fix overflowed General Settings page display
+- :star: Default rule action refresh_ip
+- :star: Ban IP rule actions unavailable if Request details disabled
+- :sparkles: UI design changes
+
+## 1.394.442 Stable
+- :bug: fix logs noice if recent stats disabled on lpm first run
+
+## 1.391.825 Stable
+- :bug: fix update general settings via UI
+
+## 1.390.445 Stable
+- :bug: fix unable update port to number less then UI port
+- :bug: fix wrong response for CONNECT request errors
+- :bug: fix unable to change boolean port settings via UI
+
+## 1.388.252 Stable
+- :star: introduce lpm token protected API v2
+- :sparkles: update dependencies
+- :sparkles: update docker base image to node:18.16.0-bullseye
+
+## 1.385.646 Stable
+- :star: Add rate limit for API state changing calls
+
+## 1.384.439 Stable
+- :sparkles: Alert before save about config spread
+- :star: Deprecate POST /add_whitelist_ip /add_wip
+- :star: Add PUT /whitelist_ip /wip
+- :star: Add DELETE /whitelist_ip /wip
+- :star: Allow zone type auth on premise
+
+## 1.379.317 Stable
+- :bug: Prevent writing to closed stream on rules chain apply
+
+## 1.376.171 Development Latest
+- :star: Support NodeJS 18
+
+## 1.375.164 Stable
+- :sparkles: Updated settings FAQ links
+- :star: Refresh connection to lpm_f by interval
+- :star: Introduced zip code targeting
+- :bug: Fix port's Whitelisted IPs are erased on settings update
+
+## 1.370.592 Stable
+- :sparkles: Updated links to FAQ pages
+- :bug: Fix proxy port users change does not apply if multiply proxy port enabled
+- :star: Update default installed node version to 14.19.0
+- :star: Better UI to backend socket connection
+
+## 1.359.448 Stable
+- :bug: Fix windows version upgrade
+
+## 1.358.906 Stable
+- :bug: Apply log level for daily rotate file
+
+## 1.357.632 Stable
+- :bug: Fix docker image build
+- :sparkles: Better startup logging
+
+## 1.352.979 Stable
+- :bug: Fix Ban IP per Domain rule not apply
+- :star: Better CPU usage on high load
+
+## 1.351.969 Stable
+- :bug: Fix memory leak on long running proxy manager
+
+## 1.337.781 Stable
+- :bug: Fix premise pmgr NodeJS 12.18.3 compatibility
+
+## 1.337.221 Stable
+- :bug: Fix autogenerated port numbering
+- :sparkles: Disable debug headers by default
+- :bug: Fix 2fa authentication in premise pmgr
+
+## 1.317.660 Stable
+- :bug: Fix update default proxy port
+
+## 1.315.269 Stable
+- :bug: Fix docker build
+
+## 1.314.864 Stable
+- :bug: Fix 'certificate has expired' error
+
+## 1.313.493 Stable
+- :bug: Increased the headers size. Fixed: Parse Error: Header overflow
+
+## 1.312.660 Stable
+- :star: Zone auth allowed only for whitelisted customers
+
+## 1.307.810 Stable
+- :bug: Fix 'Host' header behavior
+
+## 1.303.587 Stable
+- :bug: Remove usage of username.json file
+
+## 1.302.488 Stable
+- :star: Correct username in event log
+
+## 1.300.693 Stable
+- :star: Prefill username in report a bug modal
+- :bug: Fix Ban IP globally rule doesn't unban after 1 minute
+
+## 1.293.147 Stable
+- :bug: Fix can't change default zone with sync config off
+
+## 1.283.18 Stable
+- :bug: Fix can't get property 'plan' of undefined error
+
+## 1.282.255 Stable
+- :star: Add nodejs version check
+
+## 1.280.385 Stable
+- :star: Add render option for unblocker and serp zones
+
+## 1.277.863 Stable
+- :star: Use random session id for rotating IPs
+
+## 1.275.824 Stable
+- :bug: Pin colors@1.4.0
+
+## 1.273.170 Stable
+- :bug: Fix lpm UI doesnt show Forbidden page if IP is not whitelisted
+- :star: Fix Readme
+
+## 1.272.573 Stable
+- :star: Preserve request headers order in HAR log
+
+## 1.272.43 Stable
+- :star: API domain fallback for CN
+
+## 1.271.782 Development Latest
+- :star: Sync LPM language with CP current language for cloud instances
+- :bug: Added missing translation tags
+- :star: Use local server for API calls from CN
+
+## 1.271.471 Development Latest
+- :star: Real time language updates
+
+## 1.270.370 Stable
+- :bug: Use different superproxy on long session
+- :star: Increased superproxy hosts update frequency
+
+## 1.269.473 Stable
+- :star: x-lpm-ports header support
+
+## 1.268.704 Stable
+- :bug: Fix multiply setting drop on port preset change
+
+## 1.267.718 Stable
+- :bug: Fix ports not working in docker container
+
+## 1.266.433 Stable
+- :star: Updated dependencies
+
+## 1.266.175 Stable
+- :sparkles: Added alert message on port number conflict
+
+## 1.264.173 Stable
+- :star: Removed max ext proxy limitation for on premise pmgr
+
+## 1.263.145 Stable
+- :star: Reduce net load on port update
+
+## 1.258.249 Stable
+- :bug: Fix duplicate cache events listeners
+
+## 1.256.472 Stable
+- :star: X-lpm-authorization header to separate setting
+
+## 1.256.271 Stable
+- :bug: Abort unnecessary proxy status requests
+
+## 1.256.139 Stable
+- :bug: Fixed multiple listeners caching error
+
+## 1.255.903 Stable
+- :star: Keep session proxy setting
+
+## 1.255.850 Stable
+- :sparkles: Option to change default debug value in General Settings
+
+## 1.255.592 Stable
+- :star: Enable request stats in Cloud Proxy Manager
+
+## 1.255.419 Stable
+- :bug: Fix HAR logs for caching css and js
+
+## 1.255.171 Stable
+- :sparkles: Updated version of react-tooltip
+
+## 1.254.777 Stable
+- :bug: Async rules post check on retry request
+
+## 1.254.439 Stable
+- :sparkles: Separate button for collecting recent stats
+
+## 1.254.277 Stable
+- :bug: Moved cache to single parent process
+
+## 1.253.757 Stable
+- :bug: Fixed too many setdb listeners bug
+
+## 1.253.382 Stable
+- :bug: Fixed inability to remove rotating ip preset header
+
+## 1.253.120 Stable
+- :bug: Fixed change default settings
+
+## 1.252.735 Stable
+- :sparkles: Download CSV button for proxy manager stats
+
+## 1.245.259 Stable
+- :bug: Fixed using new IP on 'Retry with same IP' rule
+
+## 1.239.207 Stable
+- :bug: Improved stability
+
+## 1.237.854 Stable
+- :bug: Fixed bandwidth calculation when using unblocker zone
+- :bug: Stop redirections when using bypass rule
+
+## 1.236.925 Stable
+- :bug: Fixed in place updates only when synchronization is turned on
+
+## 1.236.237 Stable
+- :bug: Fixed bandwidth calculation when using unblocker zone
+
+## 1.236.100 Stable
+- :sparkles: Added more details to the logs at debug level
+
+## 1.235.456 Stable
+- :bug: Fixed connectivity issues from China
+
+## 1.235.67 Stable
+- :bug: Fixed memory leaks
+
+## 1.234.135 Development Latest
+- :sparkles: Improved text and explanations
+
+## 1.233.836 Stable
+- :bug: Fixed updating disabled zones
+
+## 1.232.896 Stable
+- :sparkles: UI improvements
+- :bug: Fixed updating flags when setting or unsetting unblocker
+
+## 1.231.909 Stable
+- :sparkles: Added links to FAQ pages with the instrucitons
+- :bug: Fixed banning IPs feature
+
+## 1.230.178 Stable
+- :bug: Fixed sending usage stat with invalid domain name
+
+## 1.230.0 Stable
+- :sparkles: Improved FAQ and linked with relevant places in Proxy Manager
+
+## 1.229.796 Stable
+- :bug: Fixed targeting options from China
+
 ## 1.228.877 Stable
 - :bug: Fixed updating password when updating proxy port
 
@@ -265,7 +700,7 @@ Proxy manager - Change Log
 - :sparkles: Upgraded electron version to support recommended node version
 
 ## 1.198.629 Stable
-- :bug: Fixed restarting Cloud Proxy Manager button from luminati.io/cp/lpm
+- :bug: Fixed restarting Cloud Proxy Manager button from brightdata.com/cp/lpm
 - :star: UI improvement: added Rules column option in proxy ports list
 
 ## 1.198.139 Stable

@@ -28,6 +28,11 @@ export const tabs = {
                 tooltip: 'The city from which IP will be allocated',
                 placeholder: 'Type in city name',
             },
+            zip: {
+                label: 'Zip code',
+                tooltip: 'The zip code of which IP will be allocated',
+                placeholder: 'Type zip code e.g. 420012',
+            },
             asn: {
                 label: <span>
                     ISP/ASN (
@@ -71,6 +76,12 @@ export const tabs = {
                     manually or generate it by choosing from the offered
                     formats above the input`,
             },
+            min_conn_time: {
+                label: 'Connection time more than',
+                placeholder: '2000',
+                tooltip: `Any request connection time above the given value
+                    (in milliseconds) will trigger the action`,
+            },
             min_req_time: {
                 label: 'Request time more than',
                 placeholder: '500',
@@ -89,6 +100,11 @@ export const tabs = {
                 tooltip: `Enable trigger only for certain URLs. You can type
                     regex manually or generate it by choosing from the offered
                     formats above the input.`,
+            },
+            trigger_url_domain: {
+                label: `Apply regex only to URL domain`,
+                tooltip: `If url is http://example.com/sub/index.html then
+                    check will be performed only agains example.com`,
             },
             status: {
                 label: `Status code (string or regexp)`,
@@ -204,7 +220,7 @@ export const tabs = {
             info: {
                 label: 'Show destination IP',
                 tooltip: `This option makes the responses include the
-                    destination IP (x-luminati-destination-ip) which is the
+                    destination IP (x-luminati-ip-destination) which is the
                     IP used for making a request`,
             },
         },
@@ -231,6 +247,17 @@ export const tabs = {
                 label: 'WebRTC',
                 tooltip: `Select between disabling WebRTC APIs in the browser
                     and prevent a potential IP leakage, and keeping it enabled`
+            },
+        },
+    },
+    headers: {
+        label: 'Headers',
+        tooltip: 'Configure request headers',
+        fields: {
+            ua: {
+                label: 'Unblocker Mobile UA',
+                tooltip: `Let Unblocker set a random User-Agent from a mobile
+                    browser automatically`,
             },
         },
     },
@@ -267,6 +294,16 @@ export const tabs = {
                     SSL analyzing and you are getting blocked`,
                 ext: true,
             },
+            flex_tls_reject_unauthorized: {
+                label: 'Ignore SSL errors',
+                tooltip: `Ignore certificate verification fails`,
+                ext: true,
+            },
+            av_check: {
+                label: 'Antivirus check',
+                tooltip: `Checking traffic for malware`,
+                ext: true,
+            },
             proxy_connection_type: {
                 label: 'Connection to Super Proxy',
                 tooltip: `Connection type between Proxy Manager and Super
@@ -300,6 +337,10 @@ export const tabs = {
                 tooltip: `Create a proxy port for every selected Proxy Manager
                     user configured in control panel`,
             },
+            ignore_browser_ssl_errors: {
+                label: 'Ignore browser SSL errors',
+                tooltip: `Ignore verification fails`,
+            },
             iface: {
                 label: 'Interface',
                 tooltip: 'Define a specific network interface on which '
@@ -318,8 +359,30 @@ export const tabs = {
             },
             debug: {
                 label: 'Request details',
-                tooltip: `Luminati request details like response timeline or
+                tooltip: `Bright Data request details like response timeline or
                     peer IP that was used to send a final request`,
+            },
+            const: {
+                label: 'Keep session',
+                tooltip: `Keep same session even if an error during tunnel
+                    setup occurs`,
+            },
+            lpm_auth: {
+                label: 'Set x-lpm-authorization header',
+                tooltip: `Set x-lpm-authorization header on responses`,
+            },
+            bw_limit: {
+                label: 'BW limit',
+                tooltip: `Enable bandwidth limit per day(s)`,
+            },
+            render: {
+                label: 'Render',
+                tooltip: 'Add -render- flag to the request, to process'
+                    +' scripts from HTML pages',
+            },
+            follow_redirect: {
+                label: 'Follow redirect',
+                tooltip: 'Auto redirect requests on status code 30x',
             },
         },
     },
@@ -336,3 +399,9 @@ Object.keys(tabs).forEach(t=>{
 export const all_fields = Object.keys(tabs)
     .map(k=>tabs[k].fields)
     .reduce((acc, el)=>({...acc, ...el}), {});
+
+export const tips = {
+    sync_config_warn: 'Sync configuration is On. Changes will immediately'
+    +' spread to all pmgr instances with same sync configuration setting'
+    +' and cloud.',
+};

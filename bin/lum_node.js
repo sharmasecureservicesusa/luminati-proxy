@@ -1,22 +1,37 @@
 #!/usr/bin/env node
 // LICENSE_CODE ZON ISC
 'use strict'; /*jslint node:true, esnext:true*/
+const dns = require('dns');
+configure_dns();
+const child_process = require('child_process');
+const os = require('os');
+const fs = require('fs');
+const path = require('path');
 const Manager = require('../lib/manager.js');
 const file = require('../util/file.js');
 const etask = require('../util/etask.js');
 const zerr = require('../util/zerr.js');
 const lpm_util = require('../util/lpm_util.js');
 const util = require('../lib/util.js');
+const get_cache = require('../lib/cache.js');
+const cluster_ipc = require('../util/cluster_ipc.js');
 // XXX krzysztof: is perr.run() needed here?
 const perr = require('../lib/perr.js');
-perr.run({});
 const E = module.exports = {};
 const shutdown_timeout = 3000;
-const child_process = require('child_process');
-const os = require('os');
-const fs = require('fs');
-const path = require('path');
 const logger = require('../lib/logger.js').child({category: 'lum_node'});
+let version_msg = null;
+
+function configure_dns(){
+    const google_dns = ['8.8.8.8', '8.8.4.4'];
+    const original_dns = dns.getServers();
+    const servers = google_dns.concat(original_dns.filter(
+        d=>!google_dns.includes(d)));
+    // dns.setServers cashes node if there is an in-flight dns resolution
+    // should be done before any requests are made
+    // https://github.com/nodejs/node/issues/14734
+    dns.setServers(servers);
+}
 
 E.shutdown = (reason, error=null)=>{
     if (E.shutdowning)
@@ -84,6 +99,16 @@ const add_alias_for_whitelist_ips = ()=>{
         child_process.execSync(func);
         child_process.execSync(alias);
     } catch(e){ logger.warn(`Failed to install ${name}: ${e.message}`); }
+};
+
+const init_shared_cache = ()=>{
+    try {
+        const cache = get_cache();
+        cluster_ipc.master_on('cache_set', msg=>
+            cache.set(msg.url, msg.res_data, msg.headers));
+        cluster_ipc.master_on('cache_get', msg=>cache.get(msg.url));
+        cluster_ipc.master_on('cache_has', msg=>cache.has(msg.url));
+    } catch(e){ console.log('SETTING CACHE ERROR: '+e.message); }
 };
 
 E.run = (argv, run_config)=>{
@@ -171,11 +196,13 @@ E.uninit_cmd = ()=>{
 E.init = argv=>{
     if (E.initialized)
         return;
+    perr.run({enabled: !argv.no_usage_stats, zagent: argv.zagent});
     E.initialized = true;
     E.shutdown_timeout = null;
     E.shutdowning = false;
     E.manager = null;
     E.on_upgrade_finished = null;
+    init_shared_cache();
     E.init_traps();
 };
 
@@ -190,6 +217,8 @@ E.uninit = ()=>{
 E.init_cmd();
 if (!process.env.LUM_MAIN_CHILD)
 {
+    if (version_msg = lpm_util.check_node_version())
+        logger.error(version_msg);
     const argv = lpm_util.init_args();
     E.init(argv);
     E.run(argv);

@@ -1,12 +1,12 @@
 // LICENSE_CODE ZON ISC
 'use strict'; /*jslint node:true*/
+const StringDecoder = require('string_decoder').StringDecoder;
+const fs = require('fs');
+const crypto = require('crypto');
+const path = require('path');
+const rimraf = require('rimraf');
 const zconf = require('./config.js');
 const array = require('./array.js');
-const crypto = require('crypto');
-const rimraf = require('rimraf');
-const path = require('path');
-const fs = require('fs');
-const StringDecoder = require('string_decoder').StringDecoder;
 const E = exports, assign = Object.assign;
 // file.xxx_e() throw exceptions. file.xxx() return null/false on fail.
 E.errno = 0; // an integer/string error code
@@ -19,14 +19,19 @@ E.is_linux = /^linux/.test(process.platform);
 E.is_zlinux = E.is_linux && !/ARCH=ANDROID/.test(zconf.CONFIG_MAKEFLAGS);
 E.is_android = E.is_linux && !E.is_zlinux;
 
-let check_file = (dst, opt)=>{
+let check_file_e = (dst, opt)=>{
     opt = opt||{};
     if (opt.rm_rf)
-        E.rm_rf(dst);
+        E.rm_rf_e(dst);
     if (opt.mkdirp)
         E.mkdirp_file_e(dst);
     if (opt.unlink)
-        E.unlink(dst);
+    {
+        // unlink is best-effort: dst may legitimately not exist yet (e.g.
+        // first build); only propagate errors other than "already gone"
+        try { E.unlink_e(dst); }
+        catch(e){ if (e.code!='ENOENT') throw e; }
+    }
 };
 
 let FileError = (msg, code)=>{
@@ -59,19 +64,29 @@ E.fread_line_cb_e = (fd, cb, opt)=>{
     opt = assign({encoding: 'utf8', buf_size: E.read_buf_size}, opt);
     cb = cb||(()=>false);
     let read, buf = Buffer.alloc(opt.buf_size);
-    let strbuf = '', lf_idx, decoder = new StringDecoder(opt.encoding);
+    let line_parts = [], lf_idx, decoder = new StringDecoder(opt.encoding);
     while (read = fs.readSync(fd, buf, 0, buf.length))
     {
-        strbuf += decoder.write(buf.slice(0, read));
-        while ((lf_idx = strbuf.indexOf('\n'))>=0)
+        let chunk = decoder.write(buf.slice(0, read)), start = 0;
+        while ((lf_idx = chunk.indexOf('\n', start))>=0)
         {
-            if (cb(strbuf.slice(0, lf_idx-(strbuf[lf_idx-1]=='\r' ? 1 : 0))))
+            if (start<lf_idx)
+                line_parts.push(chunk.slice(start, lf_idx).replace(/\r$/, ''));
+            else if (line_parts.length)
+            {
+                line_parts[line_parts.length-1] =
+                    line_parts[line_parts.length-1].replace(/\r$/, '');
+            }
+            if (cb(line_parts.join('')))
                 return true;
-            strbuf = strbuf.slice(lf_idx+1);
+            line_parts = [];
+            start = lf_idx+1;
         }
+        if (start<chunk.length)
+            line_parts.push(chunk.slice(start));
     }
-    if (strbuf)
-        cb(strbuf);
+    if (line_parts.length)
+        cb(line_parts.join(''));
     return true;
 };
 E.read_line_cb_e = (filename, cb, opt)=>{
@@ -107,7 +122,7 @@ E.write_e = (file, data, opt)=>{
     if (typeof data == 'number')
         data = ''+data;
     opt = opt||{};
-    check_file(file, opt);
+    check_file_e(file, opt);
     fs.writeFileSync(file, data, opt);
     return true;
 };
@@ -115,7 +130,7 @@ E.write_atomic_e = (file, data, opt)=>{
     if (typeof data == 'number')
         data = ''+data;
     opt = opt||{};
-    check_file(file, opt);
+    check_file_e(file, opt);
     let tmpfile = file+'.'+(1000000*Math.random()|0)+'.tmp';
     try {
         fs.writeFileSync(tmpfile, data, opt);
@@ -135,7 +150,7 @@ E.append_e = (file, data, opt)=>{
     if (typeof data == 'number')
         data = ''+data;
     opt = opt||{};
-    check_file(file, opt);
+    check_file_e(file, opt);
     fs.appendFileSync(file, data, opt);
     return true;
 };
@@ -242,7 +257,13 @@ function copy_file(src, dst, opt){
         }
         throw FileError(`file already exists: ${dst}`, 'EEXIST');
     }
-    check_file(dst, opt);
+    if (opt.if_newer && E.exists(dst) && stat.mtime<=E.mtime(dst))
+    {
+        if (opt.verbose)
+            console.log(`Skipping copy (src is not newer): ${src}->${dst}`);
+        return true;
+    }
+    check_file_e(dst, opt);
     mode = 'mode' in opt ? opt.mode : stat.mode & 0o777;
     fdw = fs.openSync(dst, 'w', mode);
     try {
@@ -287,7 +308,7 @@ E.link_e = (src, dst, opt)=>{
     opt = opt||{};
     src = E.normalize(src);
     dst = E.normalize(dst);
-    check_file(dst, opt);
+    check_file_e(dst, opt);
     try { fs.linkSync(src, dst); }
     catch(e){
         if (opt.no_copy)
@@ -315,7 +336,7 @@ E.symlink_e = (src, dst, opt)=>{
         return E.link_e(src, dst, opt);
     src = E.normalize(src);
     dst = E.normalize(dst);
-    check_file(dst, opt);
+    check_file_e(dst, opt);
     let target = src;
     if (!opt.keep_relative)
         target = fs.realpathSync(src);
@@ -445,7 +466,7 @@ E.is_socket = src=>{
     return stat.isSocket();
 };
 E.is_exec = src=>{
-    try { fs.accessSync(src, fs.X_OK); }
+    try { fs.accessSync(src, fs.constants.X_OK); }
     catch(e){ return false; }
     return true;
 };
@@ -478,11 +499,17 @@ E.file_changed = (file_path, scope)=>{
 
 if (E.is_win)
 {
-    E.cygwin_root = E.is_dir('C:/cygwin') ? 'C:/cygwin' :
-        E.is_dir('D:/cygwin') ? 'D:/cygwin' : null;
+    var _up = (process.env.USERPROFILE||'').replace(/\\/g, '/');
+    E.cygwin_root = E.is_dir('C:/cygwin64') ? 'C:/cygwin64' :
+	E.is_dir('C:/cygwin') ? 'C:/cygwin' :
+        E.is_dir('D:/cygwin') ? 'D:/cygwin' :
+        _up && E.is_dir(_up+'/cygwin64') ? _up+'/cygwin64' : null;
 }
 E.cyg2unix = src=>{
     if (!E.is_win || !E.cygwin_root)
+        return src;
+    // UNC paths (//server/share) should not be Cygwin-translated
+    if (src.match(/^\/\//))
         return src;
     // /cygdrive/X/yyy --> X:/yyy
     src = src.replace(/^\/cygdrive\/(.)(\/(.*))?$/, '$1:/$3');
@@ -546,13 +573,20 @@ E.absolutize = (p, d1, d2)=>{
         return d2+'/'+p;
     return d1+'/'+p;
 };
-E.normalize = p=>E.cyg2unix(E.win2unix(path.normalize(p)));
+E.normalize = p=>{
+    let n = E.cyg2unix(E.win2unix(path.normalize(p)));
+    // path.normalize('z:') returns 'z:.' — fix to 'z:/'
+    if (/^[a-zA-Z]:\.$/.test(n))
+        n = n[0]+':/';
+    return n;
+};
 E.is_subdir = (root, sub)=>{
-    let nroot = root.length;
+    let nroot = root && root.length ? root.length : 0;
     return !root || sub.startsWith(root) && (root[nroot-1]=='/' ||
         sub[nroot]===undefined || sub[nroot]=='/');
 };
 E.chown_e = (src, opt)=>{
+    opt = opt||{};
     let stat = fs.statSync(src);
     let owner = get_owner(stat, opt);
     if (owner)

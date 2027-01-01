@@ -1,5 +1,1503 @@
 [
     {
+        "ver": "1.684.881",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "NodeJS installation version updated to 24.22.2"
+            }
+        ]
+    },
+    {
+        "ver": "1.683.887",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Remove query string authentication support for Proxy Manager API"
+            }
+        ]
+    },
+    {
+        "ver": "1.679.135",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Added an option to ignore browser SSL errors"
+            },
+            {
+                "type": "bug",
+                "text": "Show a warning when the selected proxy preset is incompatible with the zone"
+            }
+        ]
+    },
+    {
+        "ver": "1.676.810",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "boom",
+                "text": "Removed the legacy bundled CA certificate and certificate migration. Proxy Manager now uses only the new bundled CA. Clients that trusted the old CA for SSL analyzing must install and trust the new CA"
+            },
+            {
+                "type": "boom",
+                "text": "Changed the default Super Proxy port to 44445"
+            },
+            {
+                "type": "boom",
+                "text": "Rule trigger_code sanitization is now enabled by default"
+            },
+            {
+                "type": "star",
+                "text": "Added 'POST /api/v2/refresh_sessions' to refresh sessions on multiple proxy ports in one request"
+            },
+            {
+                "type": "bug",
+                "text": "Fix proxy examples to use configured port and show a message when no ports are awailable and dropin mode is disabled"
+            },
+            {
+                "type": "bug",
+                "text": "Prevent rule sanitizer bypass through aliased global references"
+            },
+            {
+                "type": "bug",
+                "text": "Prevent per-user authentication bypass when the password is missing"
+            }
+        ]
+    },
+    {
+        "ver": "1.670.998",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "boom",
+                "text": "IMPORTANT: Added the \"Use new proxy certificate\" setting under General Settings. Users relying on the bundled CA for SSL analyzing must enable this option and install the new CA on their clients before the automatic switch on September 25, 2026 at 14:28:38 UTC."
+            },
+            {
+                "type": "star",
+                "text": "Improved installers download security"
+            },
+            {
+                "type": "bug",
+                "text": "Prevent alternative npm registry from persisting after installation"
+            }
+        ]
+    },
+    {
+        "ver": "1.668.349",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Prevent rule sanitizer bypass for legacy triggers"
+            }
+        ]
+    },
+    {
+        "ver": "1.667.356",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Use cryptographically secure API token generation"
+            },
+            {
+                "type": "star",
+                "text": "Improved authentication token security"
+            },
+            {
+                "type": "star",
+                "text": "Added Authorization header support for Proxy Manager API"
+            }
+        ]
+    },
+    {
+        "ver": "1.659.528",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "sparkles",
+                "text": "Changed 22225 default superproxy proxy to 33335."
+            },
+            {
+                "type": "sparkles",
+                "text": "Removed 22225 superproxy proxy."
+            },
+            {
+                "type": "sparkles",
+                "text": "Added new superproxy port 44445 option."
+            }
+        ]
+    },
+    {
+        "ver": "1.644.172",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "NodeJS installation version updated to 24.13.0"
+            },
+            {
+                "type": "bug",
+                "text": "Fix port crash on startup if rules enabled "
+            }
+        ]
+    },
+    {
+        "ver": "1.643.828",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "sparkles",
+                "text": "Added --sanitize_rules flag to statically sanitize rule trigger code"
+            },
+            {
+                "type": "sparkles",
+                "text": "Added dark theme support in UI"
+            },
+            {
+                "type": "star",
+                "text": "Added --zone_auth_passthru flag to allow passthrough proxy authentication using zone-based usernames"
+            }
+        ]
+    },
+    {
+        "ver": "1.601.281",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix config file prettify"
+            },
+            {
+                "type": "star",
+                "text": "Remove 'uuid' dependency"
+            },
+            {
+                "type": "star",
+                "text": "Replace 'diacritic' dependency with 'transliteration'"
+            },
+            {
+                "type": "star",
+                "text": "Rework UI config editor"
+            }
+        ]
+    },
+    {
+        "ver": "1.597.450",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix upgrade script not changing symlink to new verion"
+            },
+            {
+                "type": "star",
+                "text": "Remove 'open' dependency"
+            },
+            {
+                "type": "star",
+                "text": "replace json-stable-stringify with fast-safe-stringify"
+            },
+            {
+                "type": "star",
+                "text": "Bump got to 14.6.6"
+            },
+            {
+                "type": "star",
+                "text": "Bump babel plugins"
+            }
+        ]
+    },
+    {
+        "ver": "1.578.351",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Bump puppeteer to 24.23.1"
+            }
+        ]
+    },
+    {
+        "ver": "1.570.247",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Bump puppeteer to 24.8.2"
+            },
+            {
+                "type": "star",
+                "text": "Default pmgr lunch browser viewport to match screen"
+            }
+        ]
+    },
+    {
+        "ver": "1.564.78",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix HAR viewer port/status/protocol filters"
+            },
+            {
+                "type": "bug",
+                "text": "Fix 407 on HTTPS reqs with token auth"
+            }
+        ]
+    },
+    {
+        "ver": "1.560.909",
+        "type": "dev",
+        "changes": [
+            {
+                "type": "sparkles",
+                "text": "Improved request stats ingestion perfomance"
+            },
+            {
+                "type": "star",
+                "text": "Change default api domain to brightdata.com"
+            },
+            {
+                "type": "star",
+                "text": "Removed api fallback option"
+            }
+        ]
+    },
+    {
+        "ver": "1.519.10",
+        "type": "dev",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Add port settings option to use proxy port 33335"
+            }
+        ]
+    },
+    {
+        "ver": "1.517.992",
+        "type": "dev",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Bump bootstrap to 5.x"
+            },
+            {
+                "type": "star",
+                "text": "Bump docker npm to 10.9.2"
+            }
+        ]
+    },
+    {
+        "ver": "1.517.182",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Bump bootstrap version"
+            },
+            {
+                "type": "bug",
+                "text": "Fix IPs not displayed in 'Select the IPs' modal"
+            }
+        ]
+    },
+    {
+        "ver": "1.514.763",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Bump dependencies versions"
+            },
+            {
+                "type": "bug",
+                "text": "Fix login fails with bad_token message if 2fa enabled"
+            },
+            {
+                "type": "bug",
+                "text": "Fix logout crashes the process"
+            }
+        ]
+    },
+    {
+        "ver": "1.512.980",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Bump dependencies versions"
+            },
+            {
+                "type": "star",
+                "text": "Remove check-node-version dependency"
+            }
+        ]
+    },
+    {
+        "ver": "1.512.323",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Deamon mode using forever instead of pm2"
+            }
+        ]
+    },
+    {
+        "ver": "1.510.674",
+        "type": "dev",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Remove deprecated request package dependency"
+            },
+            {
+                "type": "star",
+                "text": "Check for ReDoS user input"
+            },
+            {
+                "type": "star",
+                "text": "Introduce cloud shared banlist"
+            },
+            {
+                "type": "bug",
+                "text": "Fixed unban ip handler"
+            }
+        ]
+    },
+    {
+        "ver": "1.503.964",
+        "type": "dev",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Updated dependencies"
+            }
+        ]
+    },
+    {
+        "ver": "1.485.258",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "NodeJS installation version updated to 20.12.1"
+            }
+        ]
+    },
+    {
+        "ver": "1.481.650",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fixed migration for new style rules without version specified"
+            }
+        ]
+    },
+    {
+        "ver": "1.476.196",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Add Node option to port OS targeting settings"
+            }
+        ]
+    },
+    {
+        "ver": "1.467.451",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Process bw based on x-brd-debug header"
+            },
+            {
+                "type": "star",
+                "text": "Manage socket inactivity timeout in UI settings"
+            },
+            {
+                "type": "star",
+                "text": "Update Docker image npm version to 8.6.0"
+            }
+        ]
+    },
+    {
+        "ver": "1.461.863",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fixed SSL analyzing when socks5"
+            }
+        ]
+    },
+    {
+        "ver": "1.457.521",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fixed json_requester now sending json body"
+            }
+        ]
+    },
+    {
+        "ver": "1.446.170",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix datadog logs integration (upgraded ingestion endpoint)"
+            }
+        ]
+    },
+    {
+        "ver": "1.443.428",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix \"add new port\" modal unable to click next when overflow"
+            }
+        ]
+    },
+    {
+        "ver": "1.442.838",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Add new rule trigger -- Connection timeout"
+            }
+        ]
+    },
+    {
+        "ver": "1.440.909",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Add apply regex only to target domain option for URL triggered rules"
+            },
+            {
+                "type": "star",
+                "text": "Change test domain from lumtest.com to geo.brdtest.com"
+            },
+            {
+                "type": "star",
+                "text": "Add tooltip for the HAR viewer icon buttons"
+            }
+        ]
+    },
+    {
+        "ver": "1.421.780",
+        "type": "stable",
+        "changes": [
+            {
+            "type": "star",
+            "text": "Introduce api parameter limit control flag"
+            }
+        ]
+    },
+    {
+        "ver": "1.419.693",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "sparkles",
+                "text": "Move some api calls to ws"
+            }
+        ]
+    },
+    {
+        "ver": "1.417.160",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix unable to deactivate render port setting via UI"
+            }
+        ]
+    },
+    {
+        "ver": "1.414.367",
+        "type": "dev",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix unable to deactivate rules via UI"
+            }
+        ]
+    },
+    {
+        "ver": "1.413.15",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Remove deprecated DNS usage"
+            },
+            {
+                "type": "star",
+                "text": "Raise min Node version to 14.19.0"
+            }
+        ]
+    },
+    {
+        "ver": "1.410.597",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix handling uninitialized port"
+            }
+        ]
+    },
+    {
+        "ver": "1.407.3",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix Ban IP rules created from UI not apply"
+            }
+        ]
+    },
+    {
+        "ver": "1.404.754",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix UI crash on unknown zone type"
+            }
+        ]
+    },
+    {
+        "ver": "1.404.212",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Use correct port in intermediary sockets for SSL"
+            },
+            {
+                "type": "bug",
+                "text": "Allow Refresh IP rule for request dur actions"
+            },
+            {
+                "type": "star",
+                "text": "Default rule action 'Retry with the same IP'"
+            }
+        ]
+    },
+    {
+        "ver": "1.402.365",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Introduce follow redirect port option"
+            }
+        ]
+    },
+    {
+        "ver": "1.399.639",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix mem leak on tls sockets"
+            },
+            {
+                "type": "bug",
+                "text": "Fix overflowed General Settings page display"
+            },
+            {
+                "type": "star",
+                "text": "Default rule action refresh_ip"
+            },
+            {
+                "type": "star",
+                "text": "Ban IP rule actions unavailable if Request details disabled"
+            },
+            {
+                "type": "sparkles",
+                "text": "UI design changes"
+            }
+        ]
+    },
+    {
+        "ver": "1.394.442",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "fix logs noice if recent stats disabled on lpm first run"
+            }
+        ]
+    },
+    {
+        "ver": "1.391.825",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "fix update general settings via UI"
+            }
+        ]
+    },
+    {
+        "ver": "1.390.445",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "fix unable update port to number less then UI port"
+            },
+            {
+                "type": "bug",
+                "text": "fix wrong response for CONNECT request errors"
+            },
+            {
+                "type": "bug",
+                "text": "fix unable to change boolean port settings via UI"
+            }
+        ]
+    },
+    {
+        "ver": "1.388.252",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "introduce lpm token protected API v2"
+            },
+            {
+                "type": "sparkles",
+                "text": "update dependencies"
+            },
+            {
+                "type": "sparkles",
+                "text": "update docker base image to node:18.16.0-bullseye"
+            }
+        ]
+    },
+    {
+        "ver": "1.385.646",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Add rate limit for API state changing calls"
+            }
+        ]
+    },
+    {
+        "ver": "1.384.439",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "sparkles",
+                "text": "Alert before save about config spread"
+            },
+            {
+                "type": "star",
+                "text": "Deprecate POST /add_whitelist_ip /add_wip"
+            },
+            {
+                "type": "star",
+                "text": "Add PUT /whitelist_ip /wip"
+            },
+            {
+                "type": "star",
+                "text": "Add DELETE /whitelist_ip /wip"
+            },
+            {
+                "type": "star",
+                "text": "Allow zone type auth on premise"
+            }
+        ]
+    },
+    {
+        "ver": "1.379.317",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Prevent writing to closed stream on rules chain apply"
+            }
+        ]
+    },
+    {
+        "ver": "1.376.171",
+        "type": "dev",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Support NodeJS 18"
+            }
+        ]
+    },
+    {
+        "ver": "1.375.164",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "sparkles",
+                "text": "Updated settings FAQ links"
+            },
+            {
+                "type": "star",
+                "text": "Refresh connection to lpm_f by interval"
+            },
+            {
+                "type": "star",
+                "text": "Introduced zip code targeting"
+            },
+            {
+                "type": "bug",
+                "text": "Fix port's Whitelisted IPs are erased on settings update"
+            }
+        ]
+    },
+    {
+        "ver": "1.370.592",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "sparkles",
+                "text": "Updated links to FAQ pages"
+            },
+            {
+                "type": "bug",
+                "text": "Fix proxy port users change does not apply if multiply proxy port enabled"
+            },
+            {
+                "type": "star",
+                "text": "Update default installed node version to 14.19.0"
+            },
+            {
+                "type": "star",
+                "text": "Better UI to backend socket connection"
+            }
+        ]
+    },
+    {
+        "ver": "1.359.448",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix windows version upgrade"
+            }
+        ]
+    },
+    {
+        "ver": "1.358.906",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Apply log level for daily rotate file"
+            }
+        ]
+    },
+    {
+        "ver": "1.357.632",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix docker image build"
+            },
+            {
+                "type": "sparkles",
+                "text": "Better startup logging"
+            }
+        ]
+    },
+    {
+        "ver": "1.352.979",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix Ban IP per Domain rule not apply"
+            },
+            {
+                "type": "star",
+                "text": "Better CPU usage on high load"
+            }
+        ]
+    },
+    {
+        "ver": "1.351.969",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix memory leak on long running proxy manager"
+            }
+        ]
+    },
+    {
+        "ver": "1.337.781",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix premise pmgr NodeJS 12.18.3 compatibility"
+            }
+        ]
+    },
+    {
+        "ver": "1.337.221",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix autogenerated port numbering"
+            },
+            {
+                "type": "sparkles",
+                "text": "Disable debug headers by default"
+            },
+            {
+                "type": "bug",
+                "text": "Fix 2fa authentication in premise pmgr"
+            }
+        ]
+    },
+    {
+        "ver": "1.317.660",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix update default proxy port"
+            }
+        ]
+    },
+    {
+        "ver": "1.315.269",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix docker build"
+            }
+        ]
+    },
+    {
+        "ver": "1.314.864",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix 'certificate has expired' error"
+            }
+        ]
+    },
+    {
+        "ver": "1.313.493",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Increased the headers size. Fixed: Parse Error: Header overflow"
+            }
+        ]
+    },
+    {
+        "ver": "1.312.660",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Zone auth allowed only for whitelisted customers"
+            }
+        ]
+    },
+    {
+        "ver": "1.307.810",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix 'Host' header behavior"
+            }
+        ]
+    },
+    {
+        "ver": "1.303.587",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Remove usage of username.json file"
+            }
+        ]
+    },
+    {
+        "ver": "1.302.488",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Correct username in event log"
+            }
+        ]
+    },
+    {
+        "ver": "1.300.693",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Prefill username in report a bug modal"
+            },
+            {
+                "type": "bug",
+                "text": "Fix Ban IP globally rule doesn't unban after 1 minute"
+            }
+        ]
+    },
+    {
+        "ver": "1.293.147",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix can't change default zone with sync config off"
+            }
+        ]
+    },
+    {
+        "ver": "1.283.18",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix can't get property 'plan' of undefined error"
+            }
+        ]
+    },
+    {
+        "ver": "1.282.255",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Add nodejs version check"
+            }
+        ]
+    },
+    {
+        "ver": "1.280.385",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Add render option for unblocker and serp zones"
+            }
+        ]
+    },
+    {
+        "ver": "1.277.863",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Use random session id for rotating IPs"
+            }
+        ]
+    },
+    {
+        "ver": "1.275.824",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Pin colors@1.4.0"
+            }
+        ]
+    },
+    {
+        "ver": "1.273.170",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix lpm UI doesnt show Forbidden page if IP is not whitelisted"
+            },
+            {
+                "type": "star",
+                "text": "Fix Readme"
+            }
+        ]
+    },
+    {
+        "ver": "1.272.573",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Preserve request headers order in HAR log"
+            }
+        ]
+    },
+    {
+        "ver": "1.272.43",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "API domain fallback for CN"
+            }
+        ]
+    },
+    {
+        "ver": "1.271.782",
+        "type": "dev",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Sync LPM language with CP current language for cloud instances"
+            },
+            {
+                "type": "bug",
+                "text": "Added missing translation tags"
+            },
+            {
+                "type": "star",
+                "text": "Use local server for API calls from CN"
+            }
+        ]
+    },
+    {
+        "ver": "1.271.471",
+        "type": "dev",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Real time language updates"
+            }
+        ]
+    },
+    {
+        "ver": "1.270.370",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Use different superproxy on long session"
+            },
+            {
+                "type": "star",
+                "text": "Increased superproxy hosts update frequency"
+            }
+        ]
+    },
+    {
+        "ver": "1.269.473",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "x-lpm-ports header support"
+            }
+        ]
+    },
+    {
+        "ver": "1.268.704",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix multiply setting drop on port preset change"
+            }
+        ]
+    },
+    {
+        "ver": "1.267.718",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix ports not working in docker container"
+            }
+        ]
+    },
+    {
+        "ver": "1.266.433",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Updated dependencies"
+            }
+        ]
+    },
+    {
+        "ver": "1.266.175",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "sparkles",
+                "text": "Added alert message on port number conflict"
+            }
+        ]
+    },
+    {
+        "ver": "1.264.173",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Removed max ext proxy limitation for on premise pmgr"
+            }
+        ]
+    },
+    {
+        "ver": "1.263.145",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Reduce net load on port update"
+            }
+        ]
+    },
+    {
+        "ver": "1.258.249",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix duplicate cache events listeners"
+            }
+        ]
+    },
+    {
+        "ver": "1.256.472",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "X-lpm-authorization header to separate setting"
+            }
+        ]
+    },
+    {
+        "ver": "1.256.271",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Abort unnecessary proxy status requests"
+            }
+        ]
+    },
+    {
+        "ver": "1.256.139",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fixed multiple listeners caching error"
+            }
+        ]
+    },
+    {
+        "ver": "1.255.903",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Keep session proxy setting"
+            }
+        ]
+    },
+    {
+        "ver": "1.255.850",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "sparkles",
+                "text": "Option to change default debug value in General Settings"
+            }
+        ]
+    },
+    {
+        "ver": "1.255.592",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "star",
+                "text": "Enable request stats in Cloud Proxy Manager"
+            }
+        ]
+    },
+    {
+        "ver": "1.255.419",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fix HAR logs for caching css and js"
+            }
+        ]
+    },
+    {
+        "ver": "1.255.171",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "sparkles",
+                "text": "Updated version of react-tooltip"
+            }
+        ]
+    },
+    {
+        "ver": "1.254.777",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Async rules post check on retry request"
+            }
+        ]
+    },
+    {
+        "ver": "1.254.439",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "sparkles",
+                "text": "Separate button for collecting recent stats"
+            }
+        ]
+    },
+    {
+        "ver": "1.254.277",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Moved cache to single parent process"
+            }
+        ]
+    },
+    {
+        "ver": "1.253.757",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fixed too many setdb listeners bug"
+            }
+        ]
+    },
+    {
+        "ver": "1.253.382",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fixed inability to remove rotating ip preset header"
+            }
+        ]
+    },
+    {
+        "ver": "1.253.120",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fixed change default settings"
+            }
+        ]
+    },
+    {
+        "ver": "1.252.735",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "sparkles",
+                "text": "Download CSV button for proxy manager stats"
+            }
+        ]
+    },
+    {
+        "ver": "1.245.259",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fixed using new IP on 'Retry with same IP' rule"
+            }
+        ]
+    },
+    {
+        "ver": "1.239.207",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Improved stability"
+            }
+        ]
+    },
+    {
+        "ver": "1.237.854",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fixed bandwidth calculation when using unblocker zone"
+            },
+            {
+                "type": "bug",
+                "text": "Stop redirections when using bypass rule"
+            }
+        ]
+    },
+    {
+        "ver": "1.236.925",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fixed in place updates only when synchronization is turned on"
+            }
+        ]
+    },
+    {
+        "ver": "1.236.237",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fixed bandwidth calculation when using unblocker zone"
+            }
+        ]
+    },
+    {
+        "ver": "1.236.100",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "sparkles",
+                "text": "Added more details to the logs at debug level"
+            }
+        ]
+    },
+    {
+        "ver": "1.235.456",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fixed connectivity issues from China"
+            }
+        ]
+    },
+    {
+        "ver": "1.235.67",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fixed memory leaks"
+            }
+        ]
+    },
+    {
+        "ver": "1.234.135",
+        "type": "dev",
+        "changes": [
+            {
+                "type": "sparkles",
+                "text": "Improved text and explanations"
+            }
+        ]
+    },
+    {
+        "ver": "1.233.836",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fixed updating disabled zones"
+            }
+        ]
+    },
+    {
+        "ver": "1.232.896",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "sparkles",
+                "text": "UI improvements"
+            },
+            {
+                "type": "bug",
+                "text": "Fixed updating flags when setting or unsetting unblocker"
+            }
+        ]
+    },
+    {
+        "ver": "1.231.909",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "sparkles",
+                "text": "Added links to FAQ pages with the instrucitons"
+            },
+            {
+                "type": "bug",
+                "text": "Fixed banning IPs feature"
+            }
+        ]
+    },
+    {
+        "ver": "1.230.178",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fixed sending usage stat with invalid domain name"
+            }
+        ]
+    },
+    {
+        "ver": "1.230.0",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "sparkles",
+                "text": "Improved FAQ and linked with relevant places in Proxy Manager"
+            }
+        ]
+    },
+    {
+        "ver": "1.229.796",
+        "type": "stable",
+        "changes": [
+            {
+                "type": "bug",
+                "text": "Fixed targeting options from China"
+            }
+        ]
+    },
+    {
         "ver": "1.228.877",
         "type": "stable",
         "changes": [
@@ -897,7 +2395,7 @@
         "changes": [
             {
                 "type": "bug",
-                "text": "Fixed restarting Cloud Proxy Manager button from luminati.io/cp/lpm"
+                "text": "Fixed restarting Cloud Proxy Manager button from brightdata.com/cp/lpm"
             },
             {
                 "type": "star",

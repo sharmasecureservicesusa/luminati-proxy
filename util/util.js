@@ -1,10 +1,12 @@
 // LICENSE_CODE ZON ISC
-'use strict'; /*zlint node, br*/
+'use strict'; /*jslint node:true, browser:true, es6:true*/
 (function(){
 var define, node_util;
-var is_node = typeof module=='object' && module.exports && module.children;
-var is_rn = typeof global=='object' && !!global.nativeRequire
-    || typeof navigator=='object' && navigator.product=='ReactNative';
+var is_node = // deliberate line break to fix faulty hutil_loader replacement
+    !!(typeof module=='object' && module.exports && module.children
+        && typeof __webpack_require__!='function');
+var is_rn = !!(typeof global=='object' && !!global.nativeRequire
+    || typeof navigator=='object' && navigator.product=='ReactNative');
 if (is_rn)
 {
     define = require('./require_node.js').define(module, '../',
@@ -25,11 +27,47 @@ E.is_mocha = function(){
     if (E._is_mocha!==undefined)
         return E._is_mocha;
     if (typeof process!='undefined' && typeof process.env!='undefined')
-        return E._is_mocha = process.env.IS_MOCHA||false;
+        return E._is_mocha = !!process.env.IS_MOCHA;
     return E._is_mocha = false;
 };
 
-E.is_lxc = function(){ return is_node && +process.env.LXC; };
+E.is_lxc = function(){ return is_node && !!+process.env.LXC; };
+E.is_prod = function(){ return !E.is_mocha() && !E.is_lxc(); };
+E.is_bat = function(zconf){ return !!zconf.CONFIG_BAT_CYCLE; };
+E.is_selenium = function(zconf){ return !!zconf.CONFIG_SELENIUM; };
+E.is_k8s = function(){
+    return is_node && !!process.env.KUBERNETES_SERVICE_HOST; };
+
+E._is_devenv = undefined;
+E.is_devenv = function(){
+    if (E._is_devenv!==undefined)
+        return E._is_devenv;
+    return E._is_devenv = E.is_mocha()
+        || +process.env.LXC || +process.env.ZLXC
+        || process.env.NODE_ENV!='production';
+};
+
+var _is_local_standalone_run;
+E.is_local_standalone_run = function(){
+    if (_is_local_standalone_run!==undefined)
+        return _is_local_standalone_run;
+    // env.LXC = '1' in zlxc, env.LXC = '0' in prod, no env.LXC in local run
+    if (!is_node || E.is_mocha() || E.is_k8s() || process.env.LXC)
+        return _is_local_standalone_run = false;
+    var os = require('os');
+    var host = os.hostname().toLowerCase();
+    // is_host doesn't work in standalone run, so here's a simplified check
+    var is_server = host.startsWith('zs-') || host.startsWith('zagent');
+    return _is_local_standalone_run = !is_server;
+};
+
+// refresh() was added in node 10, we need to support node 8 for webOS TV 5.0
+// https://webostv.developer.lge.com/develop/guides/js-service-basics
+E.is_timer_refresh = (()=>{
+    let t = setTimeout(()=>{});
+    clearTimeout(t);
+    return !!t.refresh;
+})();
 
 E.f_mset = function(flags, mask, bits){ return flags&~mask | bits; };
 E.f_lset = function(flags, bits, logic){
@@ -71,7 +109,8 @@ E.union_with = function(fn /* [o1, [o2, [...]]]*/){
         for (var key in args[i])
         {
             var arg = args[i];
-            res[key] = res.hasOwnProperty(key) ? fn(res[key], arg[key])
+            res[key] = Object.hasOwn(res, key)
+                ? fn(res[key], arg[key])
                 : arg[key];
         }
     }
@@ -92,6 +131,8 @@ function _clone_deep(obj){
         return new Date(obj);
     else if (obj instanceof RegExp)
         return new RegExp(obj);
+    else if (obj instanceof URL)
+        return new URL(obj);
     else if (obj instanceof Function)
         return obj;
     ret = {};
@@ -104,6 +145,41 @@ E.clone_deep = function(obj){
     if (!(obj instanceof Object))
         return obj;
     return _clone_deep(obj);
+};
+
+// assumptions & shortcuts:
+// - only arrays & pojos will be deeply cloned
+// - we accept the risk of having shallow copy of Date/RegExp/ObjectId/etc
+// - we accept the risk of skipping hasOwnProperty checks
+// - we accept the risk of skipping xxx.constructor edge cases (e.g. iframes)
+// => result is about 10-100x faster than _.cloneDeep for large objects
+E.fast_unsafe_clone_deep = function(orig){
+    if (orig==null)
+        return orig;
+    var res = orig.constructor==Object ? Object.assign({}, orig)
+        : orig.constructor==Array ? orig.slice()
+        : orig;
+    if (res!==orig)
+    {
+        var stack = new Array(2500), len = 0, obj, k, v;
+        stack[len++] = res;
+        while (len>0)
+        {
+            obj = stack[--len];
+            for (k in obj)
+            {
+                v = obj[k];
+                if (typeof v==='object' && v!==null)
+                {
+                    if (v.constructor===Object)
+                        obj[k] = stack[len++] = Object.assign({}, v);
+                    else if (v.constructor===Array)
+                        obj[k] = stack[len++] = v.slice();
+                }
+            }
+        }
+    }
+    return res;
 };
 
 // prefer to normally Object.assign() instead of extend()
@@ -221,7 +297,7 @@ E.freeze_deep = function(obj){
     {
         for (var prop in obj)
         {
-            if (obj.hasOwnProperty(prop))
+            if (Object.hasOwn(obj, prop))
                 E.freeze_deep(obj[prop]);
         }
     }
@@ -373,6 +449,7 @@ E.unset = function(o, path){
 };
 var has_unique = {};
 E.has = function(o, path){ return E.get(o, path, has_unique)!==has_unique; };
+
 E.own = function(o, prop){
     return o!=null && Object.prototype.hasOwnProperty.call(o, prop); };
 
@@ -395,15 +472,9 @@ E.clone_inplace = function(dst, src){
         dst.splice(src.length);
     }
     else if (typeof dst=='object')
-    {
-        var k;
-        for (k in src)
-            dst[k] = src[k];
-        for (k in dst)
-        {
-            if (!src.hasOwnProperty(k))
-                delete dst[k];
-        }
+    { /* saving strict items order */
+        Object.keys(dst).forEach(x=>delete dst[x]);
+        Object.entries(src).forEach(([k, v])=>dst[k] = v);
     }
     return dst;
 };
@@ -445,6 +516,19 @@ E.pick = function(obj){
     return o;
 };
 
+// like _.pickBy
+E.pick_by = function(obj, cb){
+    var k, o = {};
+    for (k in obj)
+    {
+        if (typeof obj[k] == 'object' && !Array.isArray(obj[k]))
+            o[k] = E.pick_by(obj[k], cb);
+        else if (cb(obj[k], k))
+            o[k] = obj[k];
+    }
+    return o;
+};
+
 // subset of _.omit
 E.omit = function(obj, omit){
     var i, o = {};
@@ -455,11 +539,6 @@ E.omit = function(obj, omit){
             o[i] = obj[i];
     }
     return o;
-};
-
-E.if_set = function(val, o, name){
-    if (val!==undefined)
-        o[name] = val;
 };
 
 E.escape_dotted_keys = function(obj, repl){
@@ -496,44 +575,51 @@ E.ensure_array = function(v, split){
     return [v];
 };
 
-E.reduce_obj = function(coll, key_cb, val_cb){
+E.reduce_obj = function(coll, key_cb, val_cb, merge_cb){
     if (coll==null)
         return {};
-    if (key_cb==null)
-        key_cb = function(it){ return it; };
-    else if (typeof key_cb=='string')
+    if (val_cb===undefined && key_cb!=null && (key_cb.key||key_cb.value))
     {
-        var kpath = E.path(key_cb);
-        key_cb = function(it){ return E.get(it, kpath); };
+        merge_cb = key_cb.merge;
+        val_cb = key_cb.value;
+        key_cb = key_cb.key;
     }
-    if (val_cb==null)
-        val_cb = function(it){ return it; };
-    else if (typeof val_cb=='string')
-    {
-        var vpath = E.path(val_cb);
-        val_cb = function(it){ return E.get(it, vpath); };
-    }
+    key_cb = get_map_fn(key_cb);
+    val_cb = get_map_fn(val_cb);
     var obj = {};
     if (Array.isArray(coll))
     {
         coll.forEach(function(item, i){
             var k = key_cb(item, i), v = val_cb(item, i);
-            if (k!==undefined && v!==undefined)
-                obj[k] = v;
+            if (k===undefined || v===undefined)
+                return;
+            if (obj[k]!==undefined && merge_cb)
+                v = merge_cb(obj[k], v);
+            obj[k] = v;
         });
     }
     else if (typeof coll=='object')
     {
         Object.keys(coll).forEach(function(i){
             var k = key_cb(coll[i], i), v = val_cb(coll[i], i);
-            if (k!==undefined && v!==undefined)
-                obj[k] = v;
+            if (k===undefined || v===undefined)
+                return;
+            if (obj[k]!==undefined && merge_cb)
+                v = merge_cb(obj[k], v);
+            obj[k] = v;
         });
     }
     return obj;
 };
 
-E.flatten_obj = function(obj){
+E.group_by = function(coll, key_cb, val_cb){
+    var inner_val_cb = get_map_fn(val_cb);
+    val_cb = function(it){ return [inner_val_cb(it)]; };
+    var merge_cb = function(a, b){ return a.concat(b); };
+    return E.reduce_obj(coll, key_cb, val_cb, merge_cb);
+};
+
+E.flatten_obj = function(obj, sep='_'){
     if (!E.is_object(obj) && !Array.isArray(obj))
         return obj;
     var res = {}, k, keys = Object.keys(obj);
@@ -544,12 +630,125 @@ E.flatten_obj = function(obj){
             res[k] = obj[k];
         else
         {
-            var o = E.flatten_obj(obj[keys[i]]), _keys = Object.keys(o);
+            var o = E.flatten_obj(obj[k], sep), _keys = Object.keys(o);
             for (var j = 0; j < _keys.length; j++)
-                res[k+'_'+_keys[j]] = o[_keys[j]];
+                res[k+sep+_keys[j]] = o[_keys[j]];
         }
     }
     return res;
+};
+
+E.pairwise = function(coll, opt){
+    if (!Array.isArray(coll) || coll.length<2)
+        return;
+    opt = opt||{};
+    var res = [];
+    for (var i = 0; i < coll.length; i++)
+    {
+        for (var j = i+1; j < coll.length; j++)
+        {
+            if (opt.balanced)
+                res.push((i+j)%2 ? [coll[i], coll[j]] : [coll[j], coll[i]]);
+            else
+                res.push([coll[i], coll[j]]);
+        }
+    }
+    return res;
+};
+
+E.stackless_error = function(msg, extra, Err_f){
+    if (!Err_f && typeof extra=='function')
+    {
+        Err_f = extra;
+        extra = undefined;
+    }
+    Err_f = Err_f || Error;
+    const old_lmt = Error.stackTraceLimit;
+    Error.stackTraceLimit = 0;
+    const err = Object.assign(new Err_f(msg), extra);
+    Error.stackTraceLimit = old_lmt;
+    return err;
+};
+
+E.omit_falsy_props = function(o){
+    return Object.fromEntries(Object.entries(o).filter(function(arg){
+        return ![null, undefined, ''].includes(arg[1]);
+    }));
+};
+
+// XXX: drop once jshint version supports BigInt (esversion >= 11)
+/* jshint -W119 */
+E.object_sizeof = obj=>Buffer.byteLength(
+    JSON.stringify(obj, (_k, v)=>typeof v=='bigint' ? Number(v) : v));
+/* jshint +W119 */
+
+function get_map_fn(v){
+    if (v==null)
+        return function(it){ return it; };
+    if (typeof v=='function')
+        return v;
+    var path = E.path(v);
+    if (!path.length)
+        return function(it){ return it; };
+    if (path.length==1)
+        return function(it){ return it==null ? it : it[path[0]]; };
+    return function(it){ return E.get(it, path); };
+}
+
+E.make_error = (message, code, extra)=>
+    Object.assign(new Error(message), code&&{code}, extra&&{extra});
+
+// allows to destructure functions from E or E.t, while still being able to
+// stub them. also allows stubbing these functions after they are re-exported.
+// using `stub` or `spy` methods on returned function is optional, but it
+// allows to make sure the function supports it and will be stubbed correctly
+// example:
+//   const some_fn = stub_wrapper(()=>{ /* ... */ });
+//   E.t = {some_fn};
+//   ---
+//   const {t: {some_fn}} = require('./some_module.js');
+//   some_fn.stub(sb, ()=>'stubbed');
+//   const result = some_fn(); // 'stubbed'
+//   const spy = some_fn.spy(sb);
+E.stub_wrapper = fn=>{
+    if (!E.is_mocha())
+        return fn;
+    const wrapper = function(){ return wrapper.fn.apply(this, arguments); };
+    wrapper.fn = fn;
+    wrapper.stub = (sb, ...args)=>sb.stub(wrapper, 'fn', ...args);
+    wrapper.spy = (sb, ...args)=>sb.spy(wrapper, 'fn', ...args);
+    wrapper.restore = ()=>wrapper.fn.restore();
+    return wrapper;
+};
+
+E.with_stub_wrappers = obj=>{
+    if (!E.is_mocha())
+        return obj;
+    obj = Object.assign({}, obj);
+    for (const [k, fn] of Object.entries(obj))
+        obj[k] = E.stub_wrapper(fn);
+    return obj;
+};
+
+E.is_hola_user = user=>{
+    if (Object.hasOwn(user, 'aliases'))
+    {
+        let aliases = user.aliases;
+        if (!Array.isArray(aliases))
+        {
+            aliases = aliases.toString().split(' ')
+                .filter(Boolean).map(s=>s.trim());
+        }
+        if (aliases.includes('all_hola'))
+            return true;
+    }
+    const teams = [
+        'prinfra_cv', 'prinfra_websites', 'prinfra_apps',
+        'prinfra_devops', 'hola',
+    ];
+    if (Object.hasOwn(user, 'team') && teams.includes(user.team))
+        return true;
+    return false;
 };
 
 return E; }); }());

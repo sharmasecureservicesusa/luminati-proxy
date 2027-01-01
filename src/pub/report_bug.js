@@ -1,11 +1,12 @@
 // LICENSE_CODE ZON ISC
 'use strict'; /*jslint react:true, es6:true*/
-import etask from '../../util/etask.js';
 import React from 'react';
+import $ from 'jquery';
+import etask from '../../util/etask.js';
 import {Loader} from './common.js';
+import {main as Api} from './api.js';
 import {get_last_versions, get_changes_tooltip} from './util.js';
 import Pure_component from '/www/util/pub/pure_component.js';
-import $ from 'jquery';
 import Tooltip from './common/tooltip.js';
 import {Modal} from './common/modals.js';
 import {T} from './common/i18n.js';
@@ -14,7 +15,8 @@ import './css/report_bug.less';
 class Index extends Pure_component {
     success_msg = `Your issue is being handled! We will be in touch as soon as
         possible.`;
-    state = {desc: '', email: '', sending: false, no_upgrade: false};
+    state = {desc: '', email: this.props.username||'', sending: false,
+        no_upgrade: false};
     componentDidMount(){
         this.setdb_on('head.version', version=>this.setState({version}));
         this.setdb_on('head.ver_last', ver_last=>this.setState({ver_last}));
@@ -23,28 +25,18 @@ class Index extends Pure_component {
     email_changed = e=>this.setState({email: e.target.value});
     click_cancel = ()=>this.setState({desc: '', no_upgrade: false});
     click_no_upgrade = ()=>this.setState({no_upgrade: true});
-    click_upgrade = ()=>$('#upgrade_modal').modal();
+    click_upgrade = ()=>$('#upgrade_modal').modal('show');
     click_report = ()=>{
         const desc = this.state.desc;
         const _this = this;
         return etask(function*(){
-            this.on('uncaught', ()=>{ _this.setState({sending: false}); });
+            this.on('uncaught', e=>_this.setState({sending: false,
+                modal_msg: `Something went wrong: [${resp||e.message}]`}));
             _this.setState({sending: true});
-            const resp = yield window.fetch('/api/report_bug', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({desc, email: _this.state.email}),
-            });
-            _this.setState({sending: false});
-            if (resp.status==200)
-                _this.setState({modal_msg: _this.success_msg});
-            else
-            {
-                const resp_json = yield resp.json();
-                const modal_msg = `Something went wrong: [${resp_json}]`;
-                _this.setState({modal_msg});
-            }
-            window.setTimeout(()=>$('#finish_modal').modal(), 500);
+            const report = {desc, email: _this.state.email};
+            const resp = yield Api.json.post('report_bug', report);
+            _this.setState({sending: false, modal_msg: _this.success_msg});
+            window.setTimeout(()=>$('#finish_modal').modal('show'), 500);
         });
     };
     render(){

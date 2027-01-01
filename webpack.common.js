@@ -1,20 +1,22 @@
 // LICENSE_CODE ZON ISC
 'use strict'; /*jslint node:true*/
+const path = require('path');
 const webpack = require('webpack');
 const html_webpack_plugin = require('html-webpack-plugin');
+const netmask_path = path.resolve(__dirname, '../util/netmask.js');
+const config_path = path.resolve(__dirname, './util/config.js');
 const mk_url_loader = mimetype=>[{
     loader: 'url-loader',
     options: {limit: '100000', fallback: 'file-loader', mimetype},
 }];
 module.exports = {
-    context: `${__dirname}/src/pub`,
+    context: `${__dirname}/src/`,
     entry: {
-        app: './app.js',
-        vendor: ['jquery', 'lodash', 'moment', 'bootstrap',
-            'bootstrap/dist/css/bootstrap.css', 'codemirror/lib/codemirror',
-            'codemirror/lib/codemirror.css', 'react-bootstrap', 'react',
-            'codemirror/mode/javascript/javascript', 'react-dom',
-            'regenerator-runtime', 'es6-shim', 'animate.css'],
+        app: './pub/app.js',
+        vendor: ['jquery', 'lodash4', 'moment', 'bootstrap',
+        'bootstrap/dist/css/bootstrap.css',
+            'react-bootstrap', 'react',
+            'react-dom', 'animate.css'],
     },
     output: {
         path: `${__dirname}/bin/pub`,
@@ -22,16 +24,28 @@ module.exports = {
         filename: '[chunkhash].[name].js',
     },
     plugins: [
-        new webpack.IgnorePlugin(/^\.\/locale$/, /moment$/),
+        new webpack.IgnorePlugin({
+            resourceRegExp: /^\.\/locale$/,
+            contextRegExp: /moment$/
+        }),
         new webpack.ProvidePlugin({
             $: 'jquery',
             jQuery: 'jquery',
         }),
-        new html_webpack_plugin({inject: true, template: 'index.html'}),
+        new html_webpack_plugin({inject: true, template: './pub/index.html'}),
+        new webpack.NormalModuleReplacementPlugin(/^\.\/config\.js$/, res=>{
+            const issuer = res.contextInfo && res.contextInfo.issuer;
+            if (issuer && path.resolve(issuer)==netmask_path)
+                res.request = config_path;
+        }),
     ],
     optimization: {
         runtimeChunk: 'single',
         minimize: false,
+    },
+    watchOptions: {
+        poll: true,
+        ignored: /node_modules/
     },
     module: {
         rules: [
@@ -48,7 +62,7 @@ module.exports = {
             {
                 test: /util[\\/].+\.js$/,
                 parser: {node: false, commonjs: false},
-                exclude: [/www[\\/].+\.js$/, /node_modules/],
+                exclude: [/www[\\/].+\.js$/, /node_modules/, /util[\\/](netmask|config)\.js$/],
                 use: ['hutil-loader'],
             },
             {test: /\.css$/, use: ['style-loader', 'css-loader']},
@@ -66,11 +80,14 @@ module.exports = {
     },
     resolve: {
         modules: [__dirname, 'node_modules'],
+        mainFiles: ['index'],
         alias: {
             '/util': 'util/',
             jquery: 'jquery/src/jquery.js',
             virt_jquery_all: 'jquery/src/jquery.js',
             '/www': 'www/',
+            './netmask.js': path.resolve(__dirname, '../util/netmask.js'),
+            // './config.js': path.resolve(__dirname, './util/config.js'),
         },
     },
     resolveLoader: {

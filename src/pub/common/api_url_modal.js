@@ -3,13 +3,13 @@
 import React from 'react';
 import Pure_component from '/www/util/pub/pure_component.js';
 import $ from 'jquery';
-import {Modal_dialog} from './modals.js';
-import {Loader, Labeled_controller} from '../common.js';
-import etask from '../../../util/etask.js';
-import ajax from '../../../util/ajax.js';
 import classnames from 'classnames';
 import {Instructions, Li} from '/www/util/pub/bullets.js';
+import etask from '../../../util/etask.js';
+import {Loader, Labeled_controller} from '../common.js';
+import {main as Api} from '../api.js';
 import '../css/api_url_modal.less';
+import {Modal_dialog} from './modals.js';
 
 export default class Api_url_modal extends Pure_component {
     state = {url: '', saving: false};
@@ -32,8 +32,7 @@ export default class Api_url_modal extends Pure_component {
                 _this.setState({saving: false});
             });
             _this.setState({saving: true});
-            let resp = yield ajax.put('/api/api_url',
-                {data: {url: _this.state.url}});
+            let resp = yield Api.put('api_url', {url: _this.state.url});
             if (!resp.res)
                 return _this.setState({error: true});
             $('#restarting').modal({backdrop: 'static', keyboard: false});
@@ -45,7 +44,7 @@ export default class Api_url_modal extends Pure_component {
         const retry = ()=>{ setTimeout(_this.check_reload.bind(_this), 500); };
         return etask(function*(){
             this.on('uncaught', retry);
-            yield ajax.json({url: 'api/proxies_running'});
+            yield Api.json.get('proxies_running');
             window.location.reload();
         });
     }
@@ -64,14 +63,14 @@ export default class Api_url_modal extends Pure_component {
         return <React.Fragment>
               <Loader show={this.state.saving}/>
               <Modal_dialog open={open}
-                title="Cannot connect to Luminati"
+                title="Cannot connect to Bright Data"
                 ok_clicked={this.click_ok} ok_disabled={!this.valid_url()}
                 no_cancel_btn>
                 <div className="api_url_modal">
                 <Instructions>
                   <Li>
-                    Please contact Luminati support to receive an alternative
-                    domain
+                    Please contact Bright Data support to receive an
+                    alternative domain
                     <Contact_btn href={phone_link} type="fas" id="phone">
                       +1-888-538-9204
                     </Contact_btn>
@@ -79,13 +78,9 @@ export default class Api_url_modal extends Pure_component {
                       id="whatsapp-square">
                       +972-54-353-6332
                     </Contact_btn>
-                    <Contact_btn href="skype:luminati.io?call" type="fab"
-                      id="skype">
-                      luminati.io
-                    </Contact_btn>
                     <Contact_btn href="//web.wechat.com" type="fab"
                       id="weixin">
-                      luminati_io
+                      brightdata
                     </Contact_btn>
                     <Contact_btn href={mail_link} type="fas" id="envelope">
                       support@{mail_domain}
@@ -93,9 +88,9 @@ export default class Api_url_modal extends Pure_component {
                     <Contact_btn href="http://w.qq.com" type="fab" id="qq">
                       3426730462
                     </Contact_btn>
-                    <Contact_btn href="https://twitter.com/luminati_io"
+                    <Contact_btn href="https://twitter.com/brightdata"
                       type="fab" id="twitter">
-                      luminati_io
+                      brightdata
                     </Contact_btn>
                     <Contact_btn href="" type="fas" id="home">
                       Head office

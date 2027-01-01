@@ -1,33 +1,33 @@
 // LICENSE_CODE ZON ISC
-'use strict'; /*jslint node:true, mocha:true*/
+'use strict'; /*jslint node:true, mocha:true, es9:true*/
 const assert = require('assert');
 const dns = require('dns');
 const net = require('net');
 const https = require('https');
-const socks = require('lum_socksv5');
-const {Netmask} = require('netmask');
-const {Readable, Writable} = require('stream');
-const lolex = require('lolex');
-const sinon = require('sinon');
-const ssl = require('../lib/ssl.js');
+const http = require('http');
+const tls = require('tls');
 const request = require('request');
+const socks = require('lum_socksv5');
+const fake_timers = require('@sinonjs/fake-timers');
+const sinon = require('sinon');
+const {Netmask} = require('../util/netmask.js');
+const ssl = require('../lib/ssl.js');
 const etask = require('../util/etask.js');
 const {ms} = require('../util/date.js');
 const zutil = require('../util/util.js');
 const lpm_config = require('../util/lpm_config.js');
-const Server = require('../lib/server.js');
-const Worker = require('../lib/worker.js');
-const requester = require('../lib/requester.js');
-const Timeline = require('../lib/timeline.js');
-const lutil = require('../lib/util.js');
-const consts = require('../lib/consts.js');
-const common = require('./common.js');
-const {assert_has, http_proxy, smtp_test_server, http_ping, keys} = common;
 const qw = require('../util/string.js').qw;
+const Server = require('../lib/server.js');
+const Manager = require('../lib/manager.js');
+const requester = require('../lib/requester.js');
+const consts = require('../lib/consts.js');
+const {proxy_v2_encode} = require('../util/proxy_v2.js');
+const common = require('./common.js');
+const {assert_has, http_proxy, smtp_test_server, http_ping, init_lum} = common;
 const test_url = {http: 'http://lumtest.com/test',
     https: 'https://lumtest.com/test'};
 const customer = 'abc';
-const password = 'xyz';
+const customer_out_of_zone_auth_whitelist = customer+'d';
 
 const TEST_SMTP_PORT = 10025;
 
@@ -35,59 +35,7 @@ const pre_rule = (type, regex)=>({
     rules: [{action: {[type]: true}, url: regex}],
 });
 describe('proxy', ()=>{
-    let proxy, ping, smtp, sandbox;
-    const lum = opt=>etask(function*(){
-        opt = opt||{};
-        if (opt.ssl===true)
-            opt.ssl = Object.assign({requestCert: false}, ssl(keys));
-        const l = new Server(Object.assign({
-            proxy: '127.0.0.1',
-            proxy_port: proxy.port,
-            customer,
-            password,
-            log: 'none',
-            port: 24000,
-        }, opt), new Worker().run().setup({keys}));
-        l.test = etask._fn(function*(_this, req_opt){
-            if (typeof req_opt=='string')
-                req_opt = {url: req_opt};
-            req_opt = req_opt||{};
-            req_opt.url = req_opt.url || test_url.http;
-            req_opt.json = true;
-            req_opt.rejectUnauthorized = false;
-            if (req_opt.fake)
-            {
-                req_opt.headers = {
-                    'x-lpm-fake': true,
-                    'x-lpm-fake-status': req_opt.fake.status,
-                    'x-lpm-fake-data': req_opt.fake.data,
-                };
-                if (req_opt.fake.headers)
-                {
-                    req_opt.headers['x-lpm-fake-headers'] =
-                        JSON.stringify(req_opt.fake.headers);
-                }
-                delete req_opt.fake;
-            }
-            if (req_opt.no_usage)
-                return yield etask.nfn_apply(_this, '.request', [req_opt]);
-            const w = etask.wait();
-            l.on('error', e=>w.throw(e));
-            l.on('request_error', e=>w.throw(e));
-            l.on('usage', ()=>w.continue());
-            l.on('usage_abort', ()=>w.continue());
-            l.on('switched', ()=>w.continue());
-            const res = yield etask.nfn_apply(_this, '.request', [req_opt]);
-            yield w;
-            return res;
-        });
-        yield l.listen();
-        l.history = [];
-        l.on('usage', data=>l.history.push(data));
-        l.on('usage_abort', data=>l.history.push(data));
-        return l;
-    });
-    let l, waiting;
+    let proxy, ping, smtp, sandbox, lum, l, waiting;
     const repeat = (n, action)=>{
         while (n--)
             action();
@@ -101,6 +49,7 @@ describe('proxy', ()=>{
     before(etask._fn(function*before(_this){
         _this.timeout(30000);
         console.log('Start prep', new Date());
+        yield ssl.load_ca(new Manager({}));
         proxy = yield http_proxy();
         smtp = yield smtp_test_server(TEST_SMTP_PORT);
         ping = yield http_ping();
@@ -120,7 +69,7 @@ describe('proxy', ()=>{
         Server.session_to_ip = {};
         Server.last_ip = new Netmask('1.1.1.0');
         common.last_ip = new Netmask('1.1.1.0');
-        sandbox = sinon.sandbox.create();
+        sandbox = sinon.createSandbox();
         proxy.fake = true;
         proxy.connection = null;
         proxy.history = [];
@@ -128,6 +77,7 @@ describe('proxy', ()=>{
         smtp.silent = false;
         waiting = [];
         ping.history = [];
+        lum = init_lum(proxy);
     });
     afterEach('after each', ()=>etask(function*(){
         if (!l)
@@ -139,7 +89,7 @@ describe('proxy', ()=>{
     describe('sanity', ()=>{
         if (!('NODE_TLS_REJECT_UNAUTHORIZED' in process.env))
             process.env.NODE_TLS_REJECT_UNAUTHORIZED = 1;
-        const t = (name, tls, req, opt)=>it(name+(tls ? ' tls' : ''),
+        const t = (name, use_tls, req, opt)=>it(name+(use_tls ? ' tls' : ''),
             etask._fn(
         function*(_this){
             _this.timeout(5000);
@@ -147,9 +97,10 @@ describe('proxy', ()=>{
             opt = opt||{};
             l = yield lum(opt);
             req = req();
-            if (tls)
+            if (use_tls)
             {
-                sandbox.stub(process.env, 'NODE_TLS_REJECT_UNAUTHORIZED', 0);
+                sandbox.stub(process.env, 'NODE_TLS_REJECT_UNAUTHORIZED')
+                    .value(0);
                 if (typeof req=='string')
                     req = {url: req};
                 req.agent = new https.Agent({servername: 'localhost'});
@@ -162,18 +113,18 @@ describe('proxy', ()=>{
                 Object.assign(expected, {body: req.body});
             assert_has(res, expected, 'res');
         }));
-        for (let tls of [false, true])
+        for (let use_tls of [false, true])
         {
-            t('http', tls, ()=>ping.http.url);
-            t('http post', tls, ()=>{
+            t('http', use_tls, ()=>ping.http.url);
+            t('http post', use_tls, ()=>{
                 return {url: ping.http.url, method: 'POST', body: 'test body'};
             });
-            t('https', tls, ()=>ping.https.url, {ssl: false});
-            t('https post', tls,
+            t('https', use_tls, ()=>ping.https.url, {ssl: false});
+            t('https post', use_tls,
                 ()=>({url: ping.https.url, method: 'POST', body: 'test body'}),
                 {ssl: false});
-            t('https sniffing', tls, ()=>ping.https.url);
-            t('https sniffing post', tls, ()=>({
+            t('https sniffing', use_tls, ()=>ping.https.url);
+            t('https sniffing post', use_tls, ()=>({
                 url: ping.https.url, method: 'POST', body: 'test body'}));
         }
     });
@@ -209,7 +160,7 @@ describe('proxy', ()=>{
             it('not added when accessing site directly', ()=>etask(function*(){
                 l = yield lum(pre_rule('bypass_proxy'));
                 const res = yield l.test(ping.http.url);
-                assert.ok(!res.body.headers['x-hola-agent']);
+                assert.ok(!res.toJSON().headers['x-hola-agent']);
             }));
         });
         describe('X-Hola-Context', ()=>{
@@ -281,18 +232,43 @@ describe('proxy', ()=>{
     }));
     describe('options', ()=>{
         describe('passthrough', ()=>{
-            it('authentication passed', ()=>etask(function*(){
-                l = yield lum({pool_size: 3});
-                const res = yield l.test({headers: {
+            const check_auth = function(prefix){
+                return etask(function*(){
+                    l = yield lum({pool_size: 3});
+                    const res = yield l.test({headers: {
+                            'proxy-authorization': 'Basic '+
+                                Buffer.from(prefix
+                                    +'-customer-abc-zone-static:xyz')
+                                    .toString('base64'),
+                        }});
+                    assert.ok(!l.sessions);
+                    assert.equal(proxy.history.length, 1);
+                    assert.equal(res.body.auth.customer, 'abc');
+                    assert.equal(res.body.auth.password, 'xyz');
+                    assert.equal(res.body.auth.zone, 'static');
+                });
+            };
+            it('authentication passed brd', ()=>check_auth('brd'));
+            it('no zone auth if cust out of whitelist brd', ()=>
+            etask(function*(){
+                let cust = customer_out_of_zone_auth_whitelist;
+                l = yield lum({proxy_type: 'persist'});
+                const res = yield l.test({no_usage: 1, headers: {
                     'proxy-authorization': 'Basic '+
-                        Buffer.from('lum-customer-user-zone-zzz:pass')
-                        .toString('base64'),
+                        Buffer.from(`brd-customer-${cust}-zone-static:xyz`)
+                            .toString('base64'),
                 }});
-                assert.ok(!l.sessions);
-                assert.equal(proxy.history.length, 1);
-                assert.equal(res.body.auth.customer, 'user');
-                assert.equal(res.body.auth.password, 'pass');
-                assert.equal(res.body.auth.zone, 'zzz');
+                assert.equal(res.statusCode, 407);
+            }));
+            it('zone auth allowed for dropin', ()=>
+            etask(function*(){
+                l = yield lum();
+                const res = yield l.test({no_usage: 1, headers: {
+                    'proxy-authorization': 'Basic '+
+                        Buffer.from(`lum-customer-abc-zone-static:xyz`)
+                            .toString('base64'),
+                }});
+                assert.equal(res.statusCode, 200);
             }));
         });
         describe('password is optional', ()=>{
@@ -354,7 +330,7 @@ describe('proxy', ()=>{
             t('static', {zone: 'static', ip: '127.0.0.1'});
             t('ASN', {zone: 'asn', asn: 28133});
             t('mobile', {zone: 'mobile', mobile: 'true'});
-            t('DNS', {dns: 'local'});
+            t('DNS', {dns: 'remote'});
             t('raw', {raw: true});
             t('direct', pre_rule('direct'), {direct: true});
             t('session explicit', {session: 'test_session'});
@@ -428,7 +404,7 @@ describe('proxy', ()=>{
         });
         describe('history aggregation', ()=>{
             let clock;
-            before(()=>clock = lolex.install({
+            before(()=>clock = fake_timers.install({
                 shouldAdvanceTime: true,
                 advanceTimeDelta: 10,
                 toFake: qw`setTimeout clearTimeout setInterval clearInterval
@@ -451,7 +427,7 @@ describe('proxy', ()=>{
                 port: 24000,
                 url: ping.http.url,
                 method: 'GET',
-                super_proxy: '127.0.0.1:20001'
+                super_proxy: '127.0.0.1:20001',
             }));
             t('https connect', ()=>ping.https.url, ()=>({
                 port: 24000,
@@ -490,6 +466,15 @@ describe('proxy', ()=>{
                 let res = yield l.test({url: test_url.http});
                 assert.equal(res.statusCode, 200);
             }));
+            it('http through lb', etask._fn(function*(){
+                l = yield lum({whitelist_ips: ['1.1.1.1'],
+                    lb_ips: ['127.0.0.1']});
+                let res = yield l.test({url: test_url.http, no_usage: true,
+                    lb_data: proxy_v2_encode({src_addr: '1.1.1.1',
+                    dst_addr: '127.0.0.1', src_port: 1234, dst_port: 24000,
+                    family: 'ipv4'})});
+                assert.equal(res.statusCode, 200);
+            }));
             it('http reject', etask._fn(function*(){
                 l = yield lum({whitelist_ips: ['1.1.1.1']});
                 sinon.stub(l, 'is_whitelisted').onFirstCall().returns(false);
@@ -497,9 +482,63 @@ describe('proxy', ()=>{
                 assert.equal(res.statusCode, 407);
                 assert.equal(res.body, undefined);
             }));
+            it('http through lb reject', etask._fn(function*(){
+                l = yield lum({whitelist_ips: ['1.1.1.1'],
+                    lb_ips: ['127.0.0.1']});
+                let res = yield l.test({url: test_url.http, no_usage: true,
+                    lb_data: proxy_v2_encode({src_addr: '1.1.1.2',
+                    dst_addr: '127.0.0.1', src_port: 1234, dst_port: 24000,
+                    family: 'ipv4'})});
+                assert.equal(res.statusCode, 407);
+                assert.equal(res.body, undefined);
+            }));
+            it('http through lb v2 local', etask._fn(function*(){
+                l = yield lum({whitelist_ips: ['1.1.1.1'],
+                    lb_ips: ['127.0.0.1']});
+                // LOCAL command: ver=2, cmd=0, family=0, payload_len=0
+                const local_hdr = Buffer.from([
+                    0x0D, 0x0A, 0x0D, 0x0A, 0x00, 0x0D, 0x0A,
+                    0x51, 0x55, 0x49, 0x54, 0x0A, 0x20, 0x00, 0x00, 0x00,
+                ]);
+                let socket = net.connect(24000, '127.0.0.1');
+                socket.on('error', e=>this.throw(e));
+                socket.on('connect', ()=>this.continue());
+                yield this.wait();
+                socket.write(local_hdr);
+                socket.once('close', ()=>this.continue());
+                yield this.wait();
+            }));
             it('https', etask._fn(function*(){
                 l = yield lum();
                 let res = yield l.test({url: test_url.https});
+                assert.equal(res.statusCode, 200);
+            }));
+            it('https through lb', etask._fn(function*(){
+                l = yield lum({whitelist_ips: ['1.1.1.1'],
+                    lb_ips: ['127.0.0.1']});
+                let socket = net.connect(24000, '127.0.0.1');
+                socket.on('error', e=>this.throw(e));
+                socket.on('timeout', e=>this.throw(new Error('timeout')));
+                socket.on('connect', ()=>this.continue());
+                yield this.wait();
+                socket.write(proxy_v2_encode({src_addr: '1.1.1.1',
+                    dst_addr: '127.0.0.1', src_port: 1234, dst_port: 24000,
+                    family: 'ipv4'}));
+                let r = http.request({method: 'CONNECT', path: 'lumtest.com',
+                    createConnection: ()=>socket}).end();
+                r.on('error', e=>this.throw(e));
+                r.on('connect', res=>this.continue(res));
+                r = yield this.wait();
+                let tls_socket = tls.connect({host: 'lumtest.com',
+                    socket, servername: 'lumtest.com',
+                    rejectUnauthorized: false}, ()=>this.continue());
+                tls_socket.on('error', e=>this.throw(e));
+                yield this.wait();
+                const agent = new https.Agent({rejectUnauthorized: false});
+                agent.createConnection = ()=>tls_socket;
+                let req = {url: test_url.https, skip_proxy: 1,
+                    agent};
+                let res = yield l.test(req);
                 assert.equal(res.statusCode, 200);
             }));
             it('https reject', etask._fn(function*(){
@@ -511,6 +550,24 @@ describe('proxy', ()=>{
                 } catch(e){ error = e.toString(); }
                 assert(error.includes('tunneling socket could not be '
                 +'established, statusCode=407'));
+            }));
+            it('https through lb reject', etask._fn(function*(){
+                l = yield lum({whitelist_ips: ['1.1.1.1'],
+                    lb_ips: ['127.0.0.1']});
+                let socket = net.connect(24000, '127.0.0.1');
+                socket.on('error', e=>this.throw(e));
+                socket.on('timeout', e=>this.throw(new Error('timeout')));
+                socket.on('connect', ()=>this.continue());
+                yield this.wait();
+                socket.write(proxy_v2_encode({src_addr: '1.1.1.2',
+                    dst_addr: '127.0.0.1', src_port: 1234, dst_port: 24000,
+                    family: 'ipv4'}));
+                let r = http.request({method: 'CONNECT', path: 'lumtest.com',
+                    createConnection: ()=>socket}).end();
+                r.on('error', e=>this.throw(e));
+                r.on('connect', res=>this.continue(res));
+                r = yield this.wait();
+                assert.equal(r.statusCode, 407);
             }));
             describe('socks', ()=>{
                 it('http', etask._fn(function*(_this){
@@ -527,6 +584,35 @@ describe('proxy', ()=>{
                     let body = JSON.parse(res.body);
                     assert.equal(body.url, test_url.http);
                 }));
+                it('http through lb', etask._fn(function*(_this){
+                    _this.timeout(30000);
+                    l = yield lum({port: 25000, lb_ips: ['127.0.0.1'],
+                        whitelist_ips: ['1.1.1.1']});
+                    const _on_connect = socks.Client.prototype._onConnect;
+                    sandbox.stub(socks.Client.prototype, '_onConnect')
+                    .callsFake(function(){
+                        l.update_lb_ips({lb_ips: []});
+                        this._sock.write(proxy_v2_encode({src_addr: '1.1.1.1',
+                        dst_addr: '127.0.0.1', src_port: 1234, dst_port: 25000,
+                        family: 'ipv4'}));
+                        _on_connect.apply(this, arguments);
+                    });
+                    let w = etask.wait();
+                    l.on('usage', data=>w.return(data));
+                    let res = yield etask.nfn_apply(request, [{
+                        agent: new socks.HttpAgent({
+                            proxyHost: '127.0.0.1',
+                            proxyPort: 25000,
+                            auths: [socks.auth.None()],
+                        }),
+                        url: test_url.http,
+                    }]);
+                    assert.equal(res.statusCode, 200);
+                    let usage = yield w;
+                    assert.equal(usage.remote_address, '1.1.1.1');
+                    let body = JSON.parse(res.body);
+                    assert.equal(body.url, test_url.http);
+                }));
                 it('socks http', etask._fn(function*(){
                     l = yield lum();
                     let res = yield etask.nfn_apply(request, [{
@@ -539,6 +625,37 @@ describe('proxy', ()=>{
                         url: test_url.http,
                     }]);
                     assert.equal(res.statusCode, 200);
+                    let body = JSON.parse(res.body);
+                    assert.equal(body.url, test_url.http);
+                }));
+                it('socks http through lb', etask._fn(function*(){
+                    l = yield lum({lb_ips: ['127.0.0.1'],
+                        whitelist_ips: ['1.1.1.1']});
+                    const _on_connect = socks.Client.prototype._onConnect;
+                    sandbox.stub(socks.Client.prototype, '_onConnect')
+                    .callsFake(function(){
+                        l.update_lb_ips({lb_ips: []});
+                        this._sock.write(proxy_v2_encode({src_addr: '1.1.1.1',
+                        dst_addr: '127.0.0.1', src_port: 1234,
+                        dst_port: l.port, family: 'ipv4'}));
+                        _on_connect.apply(this, arguments);
+                    });
+                    let w = etask.wait();
+                    l.on('usage', data=>w.return(data));
+                    let res = yield etask.nfn_apply(request, [{
+                        agent: new socks.HttpAgent({
+                            proxyHost: '127.0.0.1',
+                            proxyPort: l.port,
+                            auths: [socks.auth.None()],
+                        }),
+                        rejectUnauthorized: false,
+                        url: test_url.http,
+                    }]);
+                    assert.equal(res.statusCode, 200);
+                    let usage = yield w;
+                    assert.equal(usage.remote_address, '1.1.1.1');
+                    let body = JSON.parse(res.body);
+                    assert.equal(body.url, test_url.http);
                 }));
                 it('socks http reject', etask._fn(function*(){
                     l = yield lum({whitelist_ips: ['1.1.1.1']});
@@ -555,6 +672,32 @@ describe('proxy', ()=>{
                     }]);
                     assert.equal(res.statusCode, 407);
                 }));
+                it('socks http through lb reject', etask._fn(function*(){
+                    l = yield lum({lb_ips: ['127.0.0.1'],
+                        whitelist_ips: ['1.1.1.1']});
+                    const _on_connect = socks.Client.prototype._onConnect;
+                    sandbox.stub(socks.Client.prototype, '_onConnect')
+                    .callsFake(function(){
+                        l.update_lb_ips({lb_ips: []});
+                        this._sock.write(proxy_v2_encode({src_addr: '1.1.1.2',
+                        dst_addr: '127.0.0.1', src_port: 1234,
+                        dst_port: l.port, family: 'ipv4'}));
+                        _on_connect.apply(this, arguments);
+                    });
+                    let error = '';
+                    try {
+                        yield etask.nfn_apply(request, [{
+                            agent: new socks.HttpAgent({
+                                proxyHost: '127.0.0.1',
+                                proxyPort: l.port,
+                                auths: [socks.auth.None()],
+                            }),
+                            rejectUnauthorized: false,
+                            url: test_url.http,
+                        }]);
+                    } catch(e){ error = e.toString(); }
+                    assert(error.includes('not allowed by ruleset'));
+                }));
                 it('socks https', etask._fn(function*(){
                     l = yield lum();
                     let res = yield etask.nfn_apply(request, [{
@@ -567,6 +710,33 @@ describe('proxy', ()=>{
                         url: test_url.https,
                     }]);
                     assert.equal(res.statusCode, 200);
+                    let body = JSON.parse(res.body);
+                    assert.equal(body.url, '/test');
+                }));
+                it('socks https through lb', etask._fn(function*(){
+                    l = yield lum({lb_ips: ['127.0.0.1'],
+                        whitelist_ips: ['1.1.1.1']});
+                    const _on_connect = socks.Client.prototype._onConnect;
+                    sandbox.stub(socks.Client.prototype, '_onConnect')
+                    .callsFake(function(){
+                        l.update_lb_ips({lb_ips: []});
+                        this._sock.write(proxy_v2_encode({src_addr: '1.1.1.1',
+                        dst_addr: '127.0.0.1', src_port: 1234,
+                        dst_port: l.port, family: 'ipv4'}));
+                        _on_connect.apply(this, arguments);
+                    });
+                    let res = yield etask.nfn_apply(request, [{
+                        agent: new socks.HttpsAgent({
+                            proxyHost: '127.0.0.1',
+                            proxyPort: l.port,
+                            auths: [socks.auth.None()],
+                        }),
+                        rejectUnauthorized: false,
+                        url: test_url.https,
+                    }]);
+                    assert.equal(res.statusCode, 200);
+                    let body = JSON.parse(res.body);
+                    assert.equal(body.url, '/test');
                 }));
                 it('socks https reject', etask._fn(function*(){
                     l = yield lum({whitelist_ips: ['1.1.1.1']});
@@ -587,7 +757,204 @@ describe('proxy', ()=>{
                     assert(error.includes('Client network socket disconnected '
                     +'before secure TLS connection was established'));
                 }));
+                it('socks https through lb reject', etask._fn(function*(){
+                    l = yield lum({lb_ips: ['127.0.0.1'],
+                        whitelist_ips: ['1.1.1.1']});
+                    const _on_connect = socks.Client.prototype._onConnect;
+                    sandbox.stub(socks.Client.prototype, '_onConnect')
+                    .callsFake(function(){
+                        l.update_lb_ips({lb_ips: []});
+                        this._sock.write(proxy_v2_encode({src_addr: '1.1.1.2',
+                        dst_addr: '127.0.0.1', src_port: 1234,
+                        dst_port: l.port, family: 'ipv4'}));
+                        _on_connect.apply(this, arguments);
+                    });
+                    let error;
+                    try {
+                        yield etask.nfn_apply(request, [{
+                            agent: new socks.HttpsAgent({
+                                proxyHost: '127.0.0.1',
+                                proxyPort: l.port,
+                                auths: [socks.auth.None()],
+                            }),
+                            rejectUnauthorized: false,
+                            url: test_url.https,
+                        }]);
+                    } catch(e){ error = e.toString(); }
+                    assert(error.includes('not allowed by ruleset'));
+                }));
             });
+            it('rejects colonless lpm_user credentials', etask._fn(function*(){
+                l = yield lum();
+                sandbox.stub(l.wl_ips, 'contains').returns(false);
+                sandbox.stub(l, 'get_req_remote_ip').returns('192.0.2.10');
+                const req = {
+                    headers: {
+                        'proxy-authorization': 'Basic '+
+                            Buffer.from('X-lpm_user').toString('base64'),
+                    },
+                };
+                assert.equal(l.is_whitelisted(req), false);
+            }));
+            it('accepts valid lpm_user credentials', etask._fn(function*(){
+                l = yield lum({
+                    user: 'alice',
+                    user_password: 'secret',
+                    whitelist_ips: [],
+                });
+                const auth = 'Basic '+Buffer.from('alice:secret')
+                    .toString('base64');
+                const res = yield l.test({
+                    url: test_url.http,
+                    no_usage: true,
+                    headers: {'proxy-authorization': auth},
+                });
+                assert.equal(res.statusCode, 200);
+            }));
+            it('authorizes on the target port', etask._fn(function*(){
+                const target_port = 24001;
+                let target, retry_handler;
+                this.finally(etask._fn(function*(){
+                    if (retry_handler && l)
+                        l.removeListener('retry', retry_handler);
+                    if (target)
+                    {
+                        target.removeListener('retry', retry_handler);
+                        if (l && l.worker)
+                            delete l.worker.servers[target_port];
+                        yield target.stop();
+                    }
+                }));
+                l = yield lum({
+                    user: 'alice',
+                    user_password: 'alice_pw',
+                    whitelist_ips: [],
+                    lb_ips: ['127.0.0.1'],
+                });
+                l.worker.servers[l.opt.port] = l;
+                retry_handler = data=>{
+                    const other_srv = l.worker.servers[data.port];
+                    if (!other_srv)
+                        return;
+                    other_srv.lpm_request(data.req, data.res, data.head,
+                        data.post, data.opt);
+                };
+                l.on('retry', retry_handler);
+                target = new Server(Object.assign({}, l.opt, {
+                    port: target_port,
+                    listen_port: target_port,
+                    user: 'bob',
+                    user_password: 'bob_pw',
+                    whitelist_ips: ['192.0.2.99'],
+                }), l.worker);
+                l.worker.servers[target_port] = target;
+                target.on('retry', retry_handler);
+                yield target.listen();
+                const send = (user, password, route)=>l.test({
+                    url: test_url.http,
+                    no_usage: true,
+                    // The test client connects over loopback, which may be
+                    // whitelisted by default. Use PROXY v2 to supply a
+                    // non-whitelisted client IP and test target-port
+                    // credential authorization rather than IP-based access.
+                    lb_data: proxy_v2_encode({
+                        src_addr: '10.0.0.10',
+                        dst_addr: '127.0.0.1',
+                        src_port: 1234,
+                        dst_port: l.port,
+                        family: 'ipv4',
+                    }),
+                    headers: {
+                        'proxy-authorization': 'Basic '+
+                            Buffer.from(`${user}:${password}`)
+                            .toString('base64'),
+                        ...route && {'x-lpm-route': String(route)},
+                    },
+                });
+                let res = yield send('alice', 'alice_pw');
+                assert.equal(res.statusCode, 200);
+                res = yield send('alice', 'alice_pw', target_port);
+                assert.equal(res.statusCode, 407);
+                res = yield send('bob', 'bob_pw', target_port);
+                assert.equal(res.statusCode, 200);
+            }));
+            it('authorizes CONNECT on the target port', etask._fn(function*(){
+                const target_port = 24001;
+                let target;
+                this.finally(etask._fn(function*(){
+                    if (!target)
+                        return;
+                    delete l?.worker?.servers[target_port];
+                    yield target.stop();
+                }));
+                l = yield lum({
+                    ssl: true,
+                    user: 'alice',
+                    user_password: 'alice_pw',
+                    whitelist_ips: [],
+                    lb_ips: ['127.0.0.1'],
+                });
+                target = new Server(Object.assign({}, l.opt, {
+                    port: target_port,
+                    listen_port: target_port,
+                    user: 'bob',
+                    user_password: 'bob_pw',
+                    whitelist_ips: ['192.0.2.99'],
+                }), l.worker);
+                l.worker.servers[target_port] = target;
+                yield target.listen();
+                const send = (user, password, route)=>etask(function*(){
+                    const socket = net.connect(l.port, '127.0.0.1');
+                    socket.setTimeout(5000, ()=>this.throw(
+                        new Error('CONNECT request timed out')));
+                    socket.once('error', e=>this.throw(e));
+                    let response = Buffer.alloc(0);
+                    socket.on('data', data=>{
+                        response = Buffer.concat([response, data]);
+                        const end = response.indexOf('\r\n\r\n');
+                        if (end===-1)
+                            return;
+                        const status_line = response.subarray(0, end)
+                            .toString('latin1').split('\r\n')[0];
+                        const match = status_line.match(
+                            /^HTTP\/\d(?:\.\d)?\s+(\d+)/);
+                        socket.destroy();
+                        if (!match)
+                        {
+                            return this.throw(new Error(
+                                `Unexpected response: ${status_line}`));
+                        }
+                        this.continue(Number(match[1]));
+                    });
+                    socket.once('connect', ()=>{
+                        const headers = [
+                            'CONNECT lumtest.com:443 HTTP/1.1',
+                            'Host: lumtest.com:443',
+                            'Proxy-Authorization: Basic '+
+                                Buffer.from(`${user}:${password}`)
+                                    .toString('base64'),
+                            ...route ? [`x-lpm-route: ${route}`] : [],
+                            '',
+                            '',
+                        ].join('\r\n');
+                        const lb_data = proxy_v2_encode({
+                            src_addr: '10.0.0.10',
+                            dst_addr: '127.0.0.1',
+                            src_port: 1234,
+                            dst_port: l.port,
+                            family: 'ipv4',
+                        });
+                        socket.write(Buffer.concat([lb_data,
+                            Buffer.from(headers)]));
+                    });
+                    return yield this.wait();
+                });
+                assert.equal(yield send('alice', 'alice_pw'), 200);
+                assert.equal(yield send('alice', 'alice_pw', target_port),
+                    407);
+                assert.equal(yield send('bob', 'bob_pw', target_port), 200);
+            }));
+
         });
         describe('proxy_resolve', ()=>{
             const dns_resolve = dns.resolve;
@@ -612,7 +979,7 @@ describe('proxy', ()=>{
         });
         describe('request IP choice', ()=>{
             it('should use IP sent in x-lpm-ip header', ()=>etask(function*(){
-                l = yield lum();
+                l = yield lum({debug: 'full', lpm_auth: 'full'});
                 const ip = '1.2.3.4';
                 const r = yield l.test({headers: {'x-lpm-ip': ip}});
                 assert.ok(
@@ -622,7 +989,7 @@ describe('proxy', ()=>{
         describe('request details', ()=>{
             const debug_headers = ['x-lpm-authorization', 'x-lpm-port'];
             it('includes debug response headers', ()=>etask(function*(){
-                l = yield lum({debug: 'full'});
+                l = yield lum({debug: 'full', lpm_auth: 'full'});
                 const r = yield l.test();
                 debug_headers.forEach(hdr=>assert.ok(r.headers[hdr]));
             }));
@@ -635,7 +1002,7 @@ describe('proxy', ()=>{
         describe('request country choice', ()=>{
             it('should use country sent in x-lpm-country header',
                 ()=>etask(function*(){
-                    l = yield lum();
+                    l = yield lum({debug: 'full', lpm_auth: 'full'});
                     const country = 'us';
                     const r = yield l.test({headers:
                         {'x-lpm-country': country}});
@@ -646,7 +1013,8 @@ describe('proxy', ()=>{
         describe('request state choice', ()=>{
             it('should use state sent in x-lpm-state header',
                 ()=>etask(function*(){
-                    l = yield lum({state_perm: true});
+                    l = yield lum({state_perm: true, debug: 'full',
+                        lpm_auth: 'full'});
                     const state = 'us';
                     const r = yield l.test({headers: {'x-lpm-state': state}});
                     assert.ok(r.headers['x-lpm-authorization']
@@ -656,7 +1024,7 @@ describe('proxy', ()=>{
         describe('request city choice', ()=>{
             it('should use city sent in x-lpm-city header',
                 ()=>etask(function*(){
-                    l = yield lum();
+                    l = yield lum({debug: 'full', lpm_auth: 'full'});
                     const city = 'washington';
                     const r = yield l.test({headers: {'x-lpm-city': city}});
                     assert.ok(r.headers['x-lpm-authorization']
@@ -664,7 +1032,7 @@ describe('proxy', ()=>{
                 }));
             it('should use escaped city sent in x-lpm-city header',
                 ()=>etask(function*(){
-                    l = yield lum();
+                    l = yield lum({debug: 'full', lpm_auth: 'full'});
                     const city = 'New-York';
                     const r = yield l.test({headers: {'x-lpm-city': city}});
                     assert.ok(r.headers['x-lpm-authorization']
@@ -717,6 +1085,48 @@ describe('proxy', ()=>{
             }));
             // XXX krzysztof: add https with tests first support fake requests
         });
+        // XXX mikhailpo: bw limit tests
+        describe('reseller', ()=>{
+            const debug_headers = ['x-lpm-authorization', 'x-lpm-port'];
+            const opts = {debug: 'full', lpm_auth: 'full', user: 't1',
+                user_password: 't2', zagent: 1, reseller: 1};
+            it('lpm_user_hide_headers', ()=>etask(function*(){
+                l = yield lum(opts);
+                const auth = 'Basic '+Buffer.from('t1:t2').toString('base64');
+                let r = yield l.test({headers: {'proxy-authorization': auth}});
+                assert.equal(r.statusCode, 200);
+                debug_headers.forEach(hdr=>assert.ok(!r.headers[hdr]));
+            }));
+            it('non_reseller_lpm_user_show_headers', ()=>etask(function*(){
+                l = yield lum(Object.assign({}, opts, {reseller: 0}));
+                const auth = 'Basic '+Buffer.from('t1:t2').toString('base64');
+                let r = yield l.test({headers: {'proxy-authorization': auth}});
+                assert.equal(r.statusCode, 200);
+                debug_headers.forEach(hdr=>assert.ok(r.headers[hdr]));
+            }));
+            it('brd_user_hide_headers_brd', ()=>etask(function*(){
+                l = yield lum(opts);
+                const auth = 'Basic '+Buffer
+                    .from('brd-customer-abc-zone-static:xyz')
+                    .toString('base64');
+                let r = yield l.test({headers: {'proxy-authorization': auth}});
+                assert.equal(r.statusCode, 200);
+                debug_headers.forEach(hdr=>assert.ok(!r.headers[hdr]));
+            }));
+            it('wrong_auth_hide_headers', ()=>etask(function*(){
+                l = yield lum(opts);
+                sinon.stub(l, 'is_whitelisted').onFirstCall().returns(false);
+                let r = yield l.test({url: test_url.http, no_usage: true});
+                assert.equal(r.statusCode, 407);
+                debug_headers.forEach(hdr=>assert.ok(!r.headers[hdr]));
+            }));
+            it('ip_auth_show_headers', ()=>etask(function*(){
+                l = yield lum(opts);
+                let r = yield l.test();
+                assert.equal(r.statusCode, 200);
+                debug_headers.forEach(hdr=>assert.ok(r.headers[hdr]));
+            }));
+        });
     });
     describe('ext_proxies', ()=>{
         it('should use host and proxy from config', ()=>etask(function*(){
@@ -735,7 +1145,7 @@ describe('proxy', ()=>{
             rules = rules || [{
                 action: {ban_ip: 60*ms.MIN, retry: true},
                 status,
-                url: 'lumtest.com'
+                url: 'lumtest.com',
             }];
             l = yield lum({rules});
             let retry_count = 0;
@@ -753,7 +1163,7 @@ describe('proxy', ()=>{
         t('should prioritize', null, [{
             action: {url: 'http://lumtest.com/fail_url'},
             status: '200',
-            url: 'lumtest.com'
+            url: 'lumtest.com',
         }, {
             action: {ban_ip: 60*ms.MIN, retry: true},
             status: '200',
@@ -774,701 +1184,19 @@ describe('proxy', ()=>{
             assert.equal(retry_count, 1);
             assert.equal(r.body, 'test', 'body was sent on retry');
         }));
-    });
-    describe('rules', ()=>{
-        const get_retry_rule = (retry_port=24001)=>({
-            action: {retry: true, retry_port},
-            action_type: 'retry_port',
-            status: '200',
-        });
-        const make_cred_spy = _l=>sinon.spy(_l, 'get_req_cred');
-        const get_username = spy=>spy.returnValues[0].username;
-        const inject_headers = (li, ip, ip_alt)=>{
-            ip = ip||'ip';
-            let call_count = 0;
-            const handle_proxy_resp_org = li.handle_proxy_resp.bind(li);
-            return sinon.stub(li, 'handle_proxy_resp', (...args)=>_res=>{
-                const ip_inj = ip_alt && call_count++%2 ? ip_alt : ip;
-                _res.headers['x-luminati-ip'] = ip_inj;
-                return handle_proxy_resp_org(...args)(_res);
-            });
-        };
-        it('check Trigger', ()=>{
-            const Trigger = require('../lib/rules').t.Trigger;
-            const t = (code, _url, expected)=>{
-                const cond = new Trigger({trigger_code: code});
-                assert.equal(cond.test({url: _url}), expected);
-            };
-            t('function trigger(opt){ return false; }', '', false);
-            t('function trigger(opt){ return false; }', 'http://google.com',
-                false);
-            t('function trigger(opt){ return true; }', '', true);
-            t('function trigger(opt){ return true; }', 'http://google.com',
-                true);
-            t(`function trigger(opt){
-                return opt.url.includes('facebook.com'); }`, '', false);
-            t(`function trigger(opt){
-                return opt.url.includes('facebook.com'); }`,
-                'http://google.com', false);
-            t(`function trigger(opt){
-                return opt.url.includes('facebook.com'); }`,
-                'http://facebook.com', true);
-            t('function trigger(opt){ return true; }', 'http://google.com',
-                true);
-            t('function trigger(opt){ throw Error(\'error\') }', '', false);
-        });
-        it('check can_retry', ()=>etask(function*(){
-            l = yield lum({rules: []});
-            const t = (req, rule, expected)=>{
-                const r = l.rules.can_retry(req, rule);
-                assert.equal(r, expected);
-            };
-            t({retry: 0}, {test: true}, false);
-            t({retry: 0}, {retry: 1}, true);
-            t({retry: 0}, {retry_port: 24001}, true);
-            t({retry: 5}, {retry: 1}, false);
-        }));
-        it('check retry', ()=>etask(function*(){
-            l = yield lum({rules: []});
-            const _req = {ctx: {response: {}, url: 'lumtest.com', log: l.log,
-                proxies: []}};
-            let called = false;
+        it('should retry if got a banned ip', ()=>etask(function*(){
+            l = yield lum();
+            let retry_count = 0;
             l.on('retry', opt=>{
-                assert.deepEqual(opt.req, _req);
-                called = true;
+                if (opt.req.retry)
+                    retry_count++;
+                l.lpm_request(opt.req, opt.res, opt.head, opt.post);
             });
-            l.rules.retry(_req, {}, {}, {retry_port: l.port});
-            assert.equal(_req.retry, 1);
-            assert.ok(called);
-            l.rules.retry(_req, {}, {}, {retry_port: l.port});
-            assert.equal(_req.retry, 2);
+            l.banlist.add('1.1.1.1');
+            const resp = yield l.test({fake: 1});
+            assert.notEqual(resp.statusCode, 502);
+            assert.equal(retry_count, 1);
         }));
-        it('check can_retry', ()=>etask(function*(){
-            l = yield lum({rules: []});
-            assert.ok(!l.rules.can_retry({}));
-            assert.ok(l.rules.can_retry({retry: 2}, {retry: 5}));
-            assert.ok(!l.rules.can_retry({retry: 5}));
-            assert.ok(l.rules.can_retry({retry: 2}, {refresh_ip: false,
-                retry: 3}));
-            assert.ok(!l.rules.can_retry({retry: 2}, {refresh_ip: false,
-                retry: true}));
-            assert.ok(!l.rules.can_retry({retry: 2}, {refresh_ip: true,
-                retry: true}));
-            assert.ok(l.rules.can_retry({retry: 1}, {retry_port: 24001,
-                retry: true}));
-        }));
-        it('check post_need_body', ()=>etask(function*(){
-            l = yield lum({rules: [{url: 'test'}]});
-            const t = (req, expected)=>{
-                const r = l.rules.post_need_body(req);
-                assert.equal(r, expected);
-            };
-            t({ctx: {url: 'invalid'}}, false);
-            t({ctx: {url: 'test'}}, false);
-            yield l.stop(true);
-            l = yield lum({rules: [{type: 'after_body', body: '1',
-                url: 'test'}]});
-            t({ctx: {url: 'test'}}, true);
-        }));
-        it('check post', ()=>etask(function*(){
-            l = yield lum({rules: [{url: 'test'}]});
-            const t = (req, _res, expected)=>{
-                req.ctx = Object.assign({skip_rule: ()=>false}, req.ctx);
-                const r = l.rules.post(req, {}, {}, _res||{});
-                assert.equal(r, expected);
-            };
-            t({ctx: {h_context: 'STATUS CHECK'}});
-            t({ctx: {url: 'invalid'}});
-            sinon.stub(l.rules, 'action').returns(true);
-            t({ctx: {url: 'test'}}, {}, undefined);
-        }));
-        describe('action', ()=>{
-            it('retry_port should update context port', ()=>etask(function*(){
-                l = yield lum({
-                    rules: [{action: {retry_port: 24001}, status: '200'}],
-                });
-                const l2 = yield lum({port: 24001});
-                let p1, p2;
-                l.on('retry', opt=>{
-                    p1 = opt.req.ctx.port;
-                    l2.lpm_request(opt.req, opt.res, opt.head, opt.post);
-                    p2 = opt.req.ctx.port;
-                });
-                yield l.test({fake: 1, no_usage: true});
-                assert.notEqual(p1, p2);
-                l2.stop(true);
-            }));
-            it('refresh_ip', ()=>etask(function*(){
-                l = yield lum({rules: []});
-                sinon.stub(l.rules, 'can_retry').returns(true);
-                sinon.stub(l.rules, 'retry');
-                const ref_stub = sinon.stub(l, 'refresh_ip').returns('test');
-                const req = {ctx: {}};
-                const opt = {_res: {hola_headers: {'x-luminati-ip': 'ip'}}};
-                const r = l.rules.action(req, {}, {},
-                    {action: {refresh_ip: true}}, opt);
-                assert.ok(r);
-                assert.ok(ref_stub.called);
-                assert.equal(l.refresh_task, 'test');
-            }));
-            describe('ban_ip', ()=>{
-                it('ban_ip', ()=>etask(function*(){
-                    l = yield lum({rules: []});
-                    sinon.stub(l.rules, 'can_retry').returns(false);
-                    const add_stub = sinon.stub(l, 'banip');
-                    const req = {ctx: {}};
-                    const opt = {_res: {
-                        hola_headers: {'x-luminati-ip': '1.2.3.4'}}};
-                    const retried = l.rules.action(req, {}, {},
-                        {action: {ban_ip: 1000}}, opt);
-                    assert.ok(!retried);
-                    assert.ok(add_stub.called);
-                }));
-                const t = (name, req)=>it(name, ()=>etask(
-                    function*()
-                {
-                    proxy.fake = true;
-                    sandbox.stub(Server, 'get_random_ip', ()=>'1.1.1.1');
-                    sandbox.stub(common, 'get_random_ip', ()=>'1.1.1.1');
-                    l = yield lum({rules: [{
-                        action: {ban_ip: 0},
-                        action_type: 'ban_ip',
-                        status: '200',
-                        trigger_type: 'status',
-                    }]});
-                    l.on('retry', opt=>{
-                        l.lpm_request(opt.req, opt.res, opt.head, opt.post);
-                    });
-                    for (let i=0; i<2; i++)
-                    {
-                        let w = etask.wait();
-                        l.on('usage', data=>w.return(data));
-                        let res = yield l.test(req);
-                        let usage = yield w;
-                        assert.equal(res.statusCode, 200);
-                        assert.deepStrictEqual(usage.rules, [{
-                            action: {ban_ip: 0}, action_type: 'ban_ip',
-                            status: '200', trigger_type: 'status',
-                            type: 'after_hdr'}]);
-                    }
-                }));
-                t('ban_ip http', {url: test_url.http});
-                t('ban_ip https', {url: test_url.https});
-            });
-            describe('request_url', ()=>{
-                let req, req_stub;
-                beforeEach(()=>etask(function*(){
-                    l = yield lum({rules: []});
-                    req = {ctx: {}};
-                    req_stub = sinon.stub(request, 'Request',
-                        ()=>({on: ()=>null, end: ()=>null}));
-                }));
-                afterEach(()=>{
-                    req_stub.restore();
-                });
-                it('does nothing on invalid urls', ()=>{
-                    const r = l.rules.action(req, {}, {},
-                        {action: {request_url: {url: 'blabla'}}}, {});
-                    assert.ok(!r);
-                    sinon.assert.notCalled(req_stub);
-                });
-                it('sends request with http', ()=>{
-                    const url = 'http://lumtest.com';
-                    const r = l.rules.action(req, {}, {},
-                        {action: {request_url: {url}}}, {});
-                    assert.ok(!r);
-                    sinon.assert.calledWith(req_stub, sinon.match({url}));
-                });
-                it('sends request with https', ()=>{
-                    const url = 'https://lumtest.com';
-                    const r = l.rules.action(req, {}, {},
-                        {action: {request_url: {url}}}, {});
-                    assert.ok(!r);
-                    sinon.assert.calledWith(req_stub, sinon.match({url}));
-                });
-                it('sends request with custom method', ()=>{
-                    const url = 'http://lumtest.com';
-                    const r = l.rules.action(req, {}, {},
-                        {action: {request_url: {url, method: 'POST'}}}, {});
-                    assert.ok(!r);
-                    sinon.assert.calledWith(req_stub, sinon.match({url}));
-                });
-                it('sends request with custom payload', ()=>{
-                    const url = 'http://lumtest.com';
-                    const payload = {a: 1, b: 'str'};
-                    const payload_str = JSON.stringify(payload);
-                    const rule = {url, method: 'POST', payload};
-                    const r = l.rules.action(req, {}, {},
-                        {action: {request_url: rule}}, {});
-                    assert.ok(!r);
-                    const headers = {
-                        'Content-Type': 'application/json',
-                        'Content-Length': Buffer.byteLength(payload_str),
-                    };
-                    sinon.assert.calledWith(req_stub, sinon.match({
-                        url,
-                        method: 'POST',
-                        headers,
-                        body: payload_str
-                    }));
-                });
-                it('does not send payload in GET requests', ()=>{
-                    const url = 'http://lumtest.com';
-                    const payload = {a: 1, b: 'str'};
-                    const rule = {url, method: 'GET', payload};
-                    const r = l.rules.action(req, {}, {},
-                        {action: {request_url: rule}}, {});
-                    assert.ok(!r);
-                    sinon.assert.calledWith(req_stub, sinon.match({
-                        url,
-                        method: 'GET'
-                    }));
-                });
-                it('sends request with custom payload with IP', ()=>{
-                    const url = 'http://lumtest.com';
-                    const payload = {a: 1, b: '$IP'}, ip = '1.1.1.1';
-                    const actual_payload = {a: 1, b: ip};
-                    const payload_str = JSON.stringify(actual_payload);
-                    const rule = {url, method: 'POST', payload};
-                    const r = l.rules.action(req, {}, {},
-                        {action: {request_url: rule}},
-                        {_res: {headers: {'x-luminati-ip': ip}}});
-                    assert.ok(!r);
-                    const headers = {
-                        'Content-Type': 'application/json',
-                        'Content-Length': Buffer.byteLength(payload_str),
-                    };
-                    sinon.assert.calledWith(req_stub, sinon.match({
-                        url,
-                        method: 'POST',
-                        headers,
-                        body: payload_str
-                    }));
-                });
-            });
-            describe('retry', ()=>{
-                it('retry should refresh the session', ()=>etask(function*(){
-                    l = yield lum({
-                        pool_size: 1,
-                        rules: [{action: {retry: true}, status: '200'}],
-                    });
-                    l.on('retry', opt=>{
-                        l.lpm_request(opt.req, opt.res, opt.head, opt.post);
-                    });
-                    const session_a = l.session_mgr.session;
-                    yield l.test({fake: 1});
-                    const session_b = l.session_mgr.session;
-                    assert.notEqual(session_a, session_b);
-                }));
-                it('retry should rotate the session if it has ip', ()=>etask(
-                function*(){
-                    l = yield lum({pool_size: 2, ips: ['1.1.1.1', '1.1.1.2'],
-                        rules: [
-                            {action: {reserve_session: true},
-                                action_type: 'save_to_pool', status: '201'},
-                            {action: {retry: true}, status: '200'}]});
-                    l.on('retry', opt=>{
-                        l.lpm_request(opt.req, opt.res, opt.head, opt.post);
-                    });
-                    const session_a = l.session_mgr.session;
-                    yield l.test({fake: 1});
-                    const session_b = l.session_mgr.session;
-                    assert.notEqual(session_a, session_b);
-                }));
-            });
-            describe('waterfall', ()=>{
-                it('emits usage events once', ()=>etask(function*(){
-                    l = yield lum({rules: [get_retry_rule()]});
-                    const l2 = yield lum({port: 24001});
-                    let usage_start_counter = 0;
-                    let usage_counter = 0;
-                    let usage_abort_counter = 0;
-                    l.on('usage_start', ()=>usage_start_counter++);
-                    l.on('usage', ()=>usage_counter++);
-                    l.on('usage_abort', ()=>usage_abort_counter++);
-                    l2.on('usage_start', ()=>usage_start_counter++);
-                    l2.on('usage', ()=>usage_counter++);
-                    l2.on('usage_abort', ()=>usage_abort_counter++);
-                    l.on('retry', opt=>{
-                        l2.lpm_request(opt.req, opt.res, opt.head, opt.post);
-                    });
-                    const w = etask.wait();
-                    l2.on('usage', ()=>w.continue());
-                    yield l.test({fake: 1, no_usage: 1});
-                    yield w;
-                    l2.stop(true);
-                    assert.equal(usage_start_counter, 1);
-                    assert.equal(usage_counter, 1);
-                    assert.equal(usage_abort_counter, 0);
-                }));
-                it('should not use auth headers after retrying',
-                ()=>etask(function*(){
-                    l = yield lum({rules: [get_retry_rule()]});
-                    const l2 = yield lum({port: 24001});
-                    l.on('retry', opt=>{
-                        l2.lpm_request(opt.req, opt.res, opt.head, opt.post);
-                    });
-                    const cred_spies = [l, l2].map(make_cred_spy);
-                    const proxy_auth_hdr = 'Basic '+
-                        Buffer.from('lum-customer-user-zone-zzz:pass')
-                        .toString('base64');
-                    yield l.test({
-                        no_usage: 1,
-                        headers: {'proxy-authorization': proxy_auth_hdr},
-                    });
-                    l2.stop(true);
-                    const [u1, u2] = cred_spies.map(get_username);
-                    assert.equal(u1,
-                        'lum-customer-user-zone-zzz-session-24000_0');
-                    assert.equal(u2,
-                        'lum-customer-abc-zone-static-session-24001_0');
-                }));
-            });
-            describe('retry_port combined with unblocker', ()=>{
-                const has_unblocker_flag = u=>u.endsWith('-unblocker');
-                const sessions_are_unique = (...users)=>{
-                    const sess_id = u=>u.match(/(?<=session-)(.*?)(?=$|-)/)[1];
-                    return new Set(users.map(sess_id)).size==users.length;
-                };
-                it('waterfall to & from ub adjusts unblocker flag correctly',
-                ()=>etask(function*(){
-                    l = yield lum({rules: [get_retry_rule()], unblock: true});
-                    const l2 = yield lum({port: 24001,
-                        rules: [get_retry_rule(24002)]});
-                    const l3 = yield lum({port: 24002, unblock: true});
-                    l.on('retry', opt=>{
-                        l2.lpm_request(opt.req, opt.res, opt.head, opt.post);
-                    });
-                    l2.on('retry', opt=>{
-                        l3.lpm_request(opt.req, opt.res, opt.head, opt.post);
-                    });
-                    const cred_spies = [l, l2, l3].map(make_cred_spy);
-                    yield l.test({fake: 1, no_usage: true});
-                    const [u1, u2, u3] = cred_spies.map(get_username);
-                    assert.ok(has_unblocker_flag(u1));
-                    assert.ok(!has_unblocker_flag(u2));
-                    assert.ok(has_unblocker_flag(u3));
-                    assert.ok(sessions_are_unique(u1, u2, u3));
-                    l2.stop(true);
-                    l3.stop(true);
-                }));
-                it('ub to non-ub, followed by no retry', ()=>etask(function*(){
-                    l = yield lum({rules: [get_retry_rule()]});
-                    const l2 = yield lum({port: 24001, unblock: true});
-                    l.on('retry', opt=>{
-                        l2.lpm_request(opt.req, opt.res, opt.head, opt.post);
-                    });
-                    let non_retry_u;
-                    l.on('usage', ({username})=>{ non_retry_u = username; });
-                    const cred_spies = [l, l2].map(make_cred_spy);
-                    yield l.test({fake: 1, no_usage: true});
-                    const [u1, u2] = cred_spies.map(get_username);
-                    assert.ok(!has_unblocker_flag(u1));
-                    assert.ok(has_unblocker_flag(u2));
-                    l.rules.rules.pop();
-                    l.session_mgr.refresh_sessions();
-                    yield l.test({fake: 1});
-                    assert.ok(!has_unblocker_flag(non_retry_u));
-                    assert.ok(sessions_are_unique(u1, non_retry_u));
-                    l2.stop(true);
-                }));
-                it('non-ub to ub, followed by no retry', ()=>etask(function*(){
-                    l = yield lum({rules: [get_retry_rule()], unblock: true});
-                    const l2 = yield lum({port: 24001});
-                    l.on('retry', opt=>{
-                        l2.lpm_request(opt.req, opt.res, opt.head, opt.post);
-                    });
-                    let non_retry_u;
-                    l.on('usage', ({username})=>{ non_retry_u = username; });
-                    const cred_spies = [l, l2].map(make_cred_spy);
-                    yield l.test({fake: 1, no_usage: true});
-                    const [u1, u2] = cred_spies.map(get_username);
-                    assert.ok(has_unblocker_flag(u1));
-                    assert.ok(!has_unblocker_flag(u2));
-                    l.rules.rules.pop();
-                    l.session_mgr.refresh_sessions();
-                    yield l.test({fake: 1});
-                    assert.ok(has_unblocker_flag(non_retry_u));
-                    assert.ok(sessions_are_unique(u1, non_retry_u));
-                    l2.stop(true);
-                }));
-                it('waterfall from ub to ub keeps unblocker flag intact',
-                ()=>etask(function*(){
-                    l = yield lum({rules: [get_retry_rule()], unblock: true});
-                    const l2 = yield lum({port: 24001, unblock: true});
-                    l.on('retry', opt=>{
-                        l2.lpm_request(opt.req, opt.res, opt.head, opt.post);
-                    });
-                    const cred_spies = [l, l2].map(make_cred_spy);
-                    yield l.test({fake: 1, no_usage: true});
-                    const [u1, u2] = cred_spies.map(get_username);
-                    assert.ok(has_unblocker_flag(u1));
-                    assert.ok(has_unblocker_flag(u2));
-                    l2.stop(true);
-                }));
-            });
-            xdescribe('dc pool', ()=>{
-                it('adds to pool when prefill turned off and gathering',
-                ()=>etask(function*(){
-                    const ips = ['2.3.4.5'];
-                    l = yield lum({
-                        rules: [{
-                            action: {reserve_session: true},
-                            action_type: 'save_to_pool',
-                            status: '200',
-                        }],
-                        pool_size: 2,
-                        static: true,
-                        ips,
-                    });
-                    inject_headers(l, '1.2.3.4');
-                    l.mgr.proxies = [{port: 24000, ips}];
-                    sinon.stub(l.mgr.config, 'save');
-                    yield l.test();
-                    assert.ok(l.opt.ips.includes('1.2.3.4'));
-                }));
-                it('does not add to pool when pool is full',
-                ()=>etask(function*(){
-                    const ips = ['2.3.4.5', '3.4.5.6'];
-                    l = yield lum({
-                        rules: [{
-                            action: {reserve_session: true},
-                            action_type: 'save_to_pool',
-                            status: '200',
-                        }],
-                        pool_size: 2,
-                        static: true,
-                        ips,
-                    });
-                    inject_headers(l, '1.2.3.4');
-                    l.mgr.proxies = [{port: 24000, ips}];
-                    yield l.test();
-                    assert.ok(!l.opt.ips.includes('1.2.3.4'));
-                }));
-                it('removes from pool on ban', ()=>etask(function*(){
-                    l = yield lum({
-                        rules: [{
-                            action_type: 'ban_ip',
-                            status: '200',
-                            action: {ban_ip: 0},
-                        }],
-                        pool_size: 2,
-                        ips: ['1.2.3.4', '2.3.4.5'],
-                    });
-                    inject_headers(l, '1.2.3.4');
-                    const stub = sinon.stub(l.mgr.config, 'save');
-                    assert.ok(l.opt.ips.includes('1.2.3.4'));
-                    yield l.test();
-                    sinon.assert.calledOnce(stub);
-                    assert.ok(!l.opt.ips.includes('1.2.3.4'));
-                }));
-            });
-            describe('ban_ip per domain', ()=>{
-                const ban_period = 1000, domain = 'abc.com', ip = '10.0.0.2';
-                let ban_spy;
-                beforeEach(()=>etask(function*(){
-                    l = yield lum({rules: [{action_type: 'ban_ip_domain',
-                        status: '200', action: {ban_ip_domain: ban_period},
-                        trigger_type: 'status', url: domain}]});
-                    ban_spy = sinon.spy(l, 'banip');
-                }));
-                const t = (name, url, ban_count=0)=>it(name, ()=>{
-                    const session = {session: 'sess1'};
-                    const req = {ctx: {url, skip_rule: ()=>false, session}};
-                    l.rules.post(req, {}, {}, {status_code: 200,
-                        headers: {'x-luminati-ip': ip}});
-                    sinon.assert.callCount(ban_spy, ban_count);
-                    if (ban_count)
-                    {
-                        sinon.assert.calledWith(ban_spy, ip, ban_period,
-                            session, domain);
-                    }
-                });
-                t('does not trigger on diff domains',
-                    'http://lumtest.com/test');
-                t('triggers', `http://${domain}/test`, 1);
-            });
-        });
-        describe('pre', ()=>{
-            it('action null_response', ()=>etask(function*(){
-                l = yield lum({rules: [{action: {null_response: true}}]});
-                const _req = {ctx: {response: {}, url: 'lumtest.com',
-                    log: l.log, timeline: new Timeline(1),
-                    init_stats: ()=>null,
-                }};
-                const _res = {end: sinon.stub(), write: sinon.stub()};
-                const r = l.rules.pre(_req, _res, {});
-                assert.equal(r.status_code, 200);
-                assert.equal(r.status_message, 'NULL');
-            }));
-            it('action direct', ()=>etask(function*(){
-                l = yield lum({rules: [{url: '', action: {direct: true}}]});
-                const _req = {ctx: {response: {}, url: 'lumtest.com',
-                    log: l.log, timeline: new Timeline(1),
-                    init_stats: ()=>null,
-                }};
-                const _res = {end: sinon.stub(), write: sinon.stub()};
-                const r = l.rules.pre(_req, _res, {});
-                assert.equal(r, undefined);
-                assert.ok(_req.ctx.is_direct);
-            }));
-            it('action retry_port', ()=>etask(function*(){
-                l = yield lum({rules: [{action: {retry_port: 1,
-                    email: 'test@mail'}}]});
-                let called = false;
-                l.on('retry', opt=>{
-                    called = true;
-                    assert.deepEqual(opt.port, 1);
-                    assert.deepEqual(opt.req, _req);
-                    assert.deepEqual(opt.res, _res);
-                    assert.deepEqual(opt.head, _head);
-                });
-                const _req = {ctx: {
-                    response: {},
-                    url: 'lumtest.com',
-                    log: l.log,
-                    timeline: new Timeline(1),
-                    rule_executed: ()=>0,
-                }};
-                const _res = {end: sinon.stub(), write: sinon.stub()};
-                const _head = {};
-                const r = yield l.rules.pre(_req, _res, _head);
-                assert.ok(called);
-                assert.equal(r, 'switched');
-            }));
-        });
-        describe('call post after pre', ()=>{
-            const t = action=>it(action, ()=>etask(function*(){
-                l = yield lum({rules: [{
-                    action: {[action]: true},
-                    url: '.*'},
-                ]});
-                yield l.test(ping.http.url);
-            }));
-            t('null_response');
-            t('bypass_proxy');
-            t('direct');
-            it('retry_port', ()=>etask(function*(){
-                l = yield lum({rules: [{action: {retry: true,
-                    retry_port: 24001}}]});
-                const l2 = yield lum({port: 24001});
-                let called = false;
-                l.on('retry', opt=>{
-                    called = true;
-                    assert.equal(opt.port, 24001);
-                    l2.lpm_request(opt.req, opt.res, opt.head, opt.post);
-                });
-                yield l.test(ping.http.url);
-                assert.ok(called);
-                l2.stop(true);
-            }));
-        });
-        describe('banip combined with', ()=>{
-            const get_banip_rule = (t=10)=>({
-                action: {ban_ip: t*ms.MIN},
-                action_type: 'ban_ip',
-                status: '200',
-            });
-            const t_pre = (action, ban)=>it(action, ()=>etask(function*(){
-                l = yield lum({rules: [{action: {[action]: true}},
-                    get_banip_rule()]});
-                inject_headers(l);
-                const ban_stub = sinon.stub(l, 'banip');
-                yield l.test(ping.http.url);
-                assert.equal(ban_stub.called, +ban);
-            }));
-            t_pre('null_response', false);
-            // XXX krzysztof: broken test t_pre('bypass_proxy', false);
-            t_pre('direct', true);
-            // XXX krzysztof: this test is not relevant here
-            // it tests multiple servers, should be moved to manager
-            it('retry_port', ()=>etask(function*(){
-                l = yield lum({rules: [
-                    {action: {retry_port: 24001}},
-                    get_banip_rule(),
-                ]});
-                const l2 = yield lum({
-                    port: 24001,
-                    rules: [get_banip_rule(30)],
-                });
-                l.on('retry', opt=>{
-                    l2.lpm_request(opt.req, opt.res, opt.head, opt.post);
-                });
-                inject_headers(l2);
-                const ban_stub = sinon.stub(l, 'banip');
-                const ban_stub_l2 = sinon.stub(l2, 'banip');
-                yield l.test(ping.http.url);
-                sinon.assert.calledWith(ban_stub, 'ip', 600000);
-                sinon.assert.calledWith(ban_stub_l2, 'ip', 1800000);
-                l2.stop(true);
-            }));
-            it('waterfall', ()=>etask(function*(){
-                l = yield lum({rules: [get_banip_rule(), get_retry_rule()]});
-                const l2 = yield lum({port: 24001,
-                    rules: [get_banip_rule(30)]});
-                l.on('retry', opt=>{
-                    l2.lpm_request(opt.req, opt.res, opt.head, opt.post);
-                });
-                const header_stub = inject_headers(l);
-                const header_stub_l2 = inject_headers(l2, 'ip2');
-                const ban_stub = sinon.stub(l, 'banip');
-                const ban_stub_l2 = sinon.stub(l2, 'banip');
-                yield l.test({url: ping.http.url, no_usage: true});
-                sinon.assert.calledWith(ban_stub, 'ip', 600000);
-                sinon.assert.calledWith(ban_stub_l2, 'ip2', 1800000);
-                header_stub.restore();
-                header_stub_l2.restore();
-                inject_headers(l, 'ip3');
-                inject_headers(l2, 'ip4');
-                yield l.test({url: ping.http.url, no_usage: true});
-                sinon.assert.calledWith(ban_stub, 'ip3', 600000);
-                sinon.assert.calledWith(ban_stub_l2, 'ip4', 1800000);
-                l2.stop(true);
-            }));
-            it('waterfall first', ()=>etask(function*(){
-                l = yield lum({rules: [get_retry_rule(), get_banip_rule()]});
-                const l2 = yield lum({port: 24001,
-                    rules: [get_banip_rule(30)]});
-                l.on('retry', opt=>{
-                    l2.lpm_request(opt.req, opt.res, opt.head, opt.post);
-                });
-                inject_headers(l);
-                inject_headers(l2);
-                const ban_stub = sinon.stub(l, 'banip');
-                const ban_stub_l2 = sinon.stub(l2, 'banip');
-                yield l.test({url: ping.http.url, no_usage: true});
-                sinon.assert.calledWith(ban_stub, 'ip', 600000);
-                sinon.assert.calledWith(ban_stub_l2, 'ip', 1800000);
-                l2.stop(true);
-            }));
-            describe('existing session', ()=>{
-                const prepare_lum = opt=>etask(function*(){
-                    opt = opt||{};
-                    l = yield lum(Object.assign({
-                        rules: [get_banip_rule()],
-                        pool_size: 1,
-                        sticky_ip: false,
-                    }, opt));
-                });
-                it('default pool', ()=>etask(function*(){
-                    yield prepare_lum({pool_size: 0});
-                    yield l.test({fake: 1});
-                    const first_session = l.session_mgr.session;
-                    yield l.test({fake: 1});
-                    const second_session = l.session_mgr.session;
-                    assert.ok(first_session!=second_session);
-                }));
-                it('per machine', ()=>etask(function*(){
-                    yield prepare_lum({session: true, sticky_ip: true});
-                    yield l.test({fake: 1});
-                    const sticky_sessions = l.session_mgr.sticky_sessions;
-                    const first_session = Object.values(sticky_sessions)[0];
-                    yield l.test({fake: 1});
-                    const second_session = Object.values(sticky_sessions)[0];
-                    assert.ok(first_session!=second_session);
-                }));
-            });
-        });
     });
     describe('gather and consume', ()=>{
         it('should not add duplicated sessions', etask._fn(function*(_this){
@@ -1496,7 +1224,7 @@ describe('proxy', ()=>{
                 l = yield lum({pool_size: 1, session_termination: true});
                 const r = yield l.test({fake: {
                     status: 502,
-                    headers: {'x-luminati-error': consts.NO_PEERS_ERROR},
+                    headers: {'x-brd-error': consts.NO_PEERS_ERROR},
                 }});
                 assert.equal(r.body, consts.SESSION_TERMINATED_BODY);
                 assert.equal(r.statusCode, 400);
@@ -1507,7 +1235,7 @@ describe('proxy', ()=>{
                     session_termination: true});
                 yield l.test({fake: {
                     status: 502,
-                    headers: {'x-luminati-error': consts.NO_PEERS_ERROR},
+                    headers: {'x-brd-error': consts.NO_PEERS_ERROR},
                 }});
                 const r = yield l.test({fake: 1});
                 assert.equal(r.statusCode, 200);
@@ -1543,6 +1271,8 @@ describe('proxy', ()=>{
             proxy.fake = false;
             l = yield lum(Object.assign({history: true}, config));
             let socket = net.connect(24000, '127.0.0.1');
+            if (opt.lb_data)
+                socket.write(opt.lb_data);
             socket.on('connect', ()=>{
                 if (opt.abort)
                     socket.end();
@@ -1577,43 +1307,71 @@ describe('proxy', ()=>{
             Object.assign({}, config, {rules}), 200, 1, {close: true});
         t('rules is triggered when server ends connection',
             Object.assign({}, config, {rules}), 200, 1, {smtp_close: true});
+        t('rules is triggered regular req through lb',
+            Object.assign({}, config, {rules, lb_ips: ['127.0.0.1']}),
+            200, 1, {close: true, lb_data: proxy_v2_encode({
+            src_addr: '127.0.0.1', dst_addr: '127.0.0.1',
+            src_port: 1234, dst_port: 24000, family: 'ipv4'})});
+        t('rules is triggered when server ends connection through lb',
+            Object.assign({}, config, {rules, lb_ips: ['127.0.0.1']}),
+            200, 1, {smtp_close: true, lb_data: proxy_v2_encode({
+            src_addr: '127.0.0.1', dst_addr: '127.0.0.1',
+            src_port: 1234, dst_port: 24000, family: 'ipv4'})});
     });
-    // XXX krzysztof/vitkor: move to util.js
-    describe('util', ()=>{
-        describe('create_count_stream', ()=>{
-            let t = (name, limit, chunks, expected)=>it(name, function(done){
-                let resp = {body_size: 0, body: []};
-                let $count = Server.create_count_stream(resp, limit);
-                let src = new Readable({
-                    read(){ this.push('1234567890'); this.push(null); }
-                });
-                let dst = new Writable({
-                    write(chunk, encoding, callback){ callback(); },
-                });
-                src.pipe($count).pipe(dst).on('finish', ()=>{
-                    assert.equal(resp.body.length, chunks);
-                    if (chunks)
-                        assert.equal(resp.body[0].length, expected);
-                    done();
-                });
-            });
-            t('disabled', -1, 0, 0);
-            t('cut', 5, 1, 5);
-            t('enough', 15, 1, 10);
-            t('unlimited', 0, 1, 10);
-            t('undefined means unlimited', undefined, 1, 10);
+    describe('multiple super proxy ports', ()=>{
+        const default_super_proxy_port = 20001;
+        const super_proxy_port_2 = 20002;
+        const single_port = [default_super_proxy_port];
+        const multiple_ports = [default_super_proxy_port, super_proxy_port_2];
+        let proxy2;
+        before(etask._fn(function*before(_this){
+            _this.timeout(3000);
+            proxy2 = yield http_proxy(super_proxy_port_2);
+        }));
+        after(etask._fn(function*after(_this){
+            _this.timeout(3000);
+            if (proxy2)
+                yield proxy2.stop();
+            proxy2 = null;
+        }));
+        const get_super_proxy_port = usage=>+usage.super_proxy.split(':')[1];
+        const assert_round_robin = ports=>etask(function*(){
+            let w = etask.wait();
+            l.on('usage', data=>w.return(data));
+            const expected_ports = [];
+            const actual_ports = [];
+            let usage;
+            for (let i = 0; i < ports.length*2; i++)
+            {
+                yield l.test({url: ping.http.url});
+                usage = yield w;
+                assert.equal(usage.success, 1);
+                expected_ports.push(ports[i%ports.length]);
+                actual_ports.push(get_super_proxy_port(usage));
+            }
+            assert.deepEqual(expected_ports, actual_ports, 'round robin ports '
+                +'are incorrect.\nExpected: '+expected_ports+'\nActual: '
+                +actual_ports+'\n');
         });
-        describe('decode_body', ()=>{
-            let t = (name, limit, expected)=>it(name, ()=>{
-                let buffer = Buffer.from('1234567890');
-                let body = lutil.decode_body([buffer], '', limit);
-                assert.equal(body, expected);
-            });
-            t('disabled', -1, '');
-            t('cut', 5, '12345');
-            t('enough', 15, '1234567890');
-            t('unlimited', 0, '1234567890');
-            t('undefined means unlimited', undefined, '1234567890');
-        });
+        it('default', ()=>etask(function*(){
+            l = yield lum({super_proxy_ports: multiple_ports});
+            assert.deepEqual(l.opt.super_proxy_ports, multiple_ports);
+            yield assert_round_robin(multiple_ports);
+        }));
+        it('no ports', ()=>etask(function*(){
+            l = yield lum();
+            assert.ok(!l.opt.super_proxy_ports, 'server.opt.super_proxy_ports '
+                +'is truthy');
+            yield assert_round_robin(single_port);
+        }));
+        it('works after set_opt', ()=>etask(function*(){
+            l = yield lum();
+            assert.ok(!l.opt.super_proxy_ports, 'server.opt.super_proxy_ports '
+                +'is truthy');
+            yield assert_round_robin(single_port);
+            l.set_opt({super_proxy_ports: multiple_ports});
+            assert.deepEqual(l.opt.super_proxy_ports, multiple_ports);
+            yield assert_round_robin(multiple_ports);
+        }));
     });
 });

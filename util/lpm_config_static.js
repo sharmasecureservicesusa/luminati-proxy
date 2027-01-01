@@ -5,12 +5,19 @@ const lpm_api_models = require('./lpm_api_models.js');
 const prop_by_type = (props, type)=>
     Object.keys(props).filter(k=>props[k].type==type);
 
+const cloud_default = {
+    request_stats: false,
+};
+
 const conf = {
     version: undefined,
     is_win: process.platform=='win32',
     is_lum: undefined,
     daemon_name: 'luminati_proxy_manager',
+    github_repo: 'luminati-io/luminati-proxy',
     work_dir: '',
+    min_node: '24.22.2',
+    max_node: '26.3.1',
     is_electron: process.versions && !!process.versions.electron,
     proxy_fields: Object.assign({}, lpm_api_models.proxy_fields,
         lpm_api_models.manager_fields),
@@ -20,13 +27,12 @@ const conf = {
     boolean_fields: prop_by_type(lpm_api_models.proxy_fields,
         'boolean'),
     credential_fields: ['account_id', 'customer', 'zone', 'password',
-        'token_auth', 'lpm_token'],
+        'token_auth', 'lpm_token', 'customer_id'],
     hola_agent: undefined,
     args: {
         added_descriptions: {
             'no-www': 'Disable local web',
             'no-config': 'Working without a config file',
-            'no-cookie': 'Working without a cookie file',
             daemon: 'Start as a daemon',
             'restart-daemon': 'Restart running daemon',
             'stop-daemon': 'Stop running daemon',
@@ -53,7 +59,6 @@ conf.default_fields = [].concat(conf.credential_fields, conf.mgr_fields,
     'version', 'ask_sync_config');
 conf.proxy_params = Object.keys(lpm_api_models.proxy_fields);
 conf.server_default = {
-    debug: 'full',
     port: 24000,
     zone: 'static',
     customer: process.env.LUMINATI_CUSTOMER,
@@ -62,26 +67,31 @@ conf.server_default = {
     proxy_connection_type: 'http',
     ssl: false,
     tls_lib: 'open_ssl',
-    test_url: 'http://lumtest.com/myip.json',
-    proxy: 'zproxy.lum-superproxy.io',
-    proxy_port: 22225,
+    av_check: false,
+    test_url: 'http://geo.brdtest.com/mygeo.json',
+    proxy: 'brd.superproxy.io',
+    proxy_port: 44445,
     proxy_retry: 2,
     proxy_country: '',
     socket_inactivity_timeout: 120000,
+    resolve_proxies_interval: 10000,
     preset: 'session_long',
     route_err: 'pass_dyn',
     multiply_ips: false,
     max_ban_retries: 10,
     multiply_vips: false,
     multiply_users: false,
+    ignore_browser_ssl_errors: false,
     multiply: 0,
     rotate_session: false,
     session: true,
-    bw_limit: 0,
     log: 'notice',
     ua: false,
     throttle: '',
     info: false,
+    const: false,
+    dns: 'local',
+    follow_redirect: false,
 };
 conf.manager_default = Object.assign({}, conf.server_default, {
     www: 22999,
@@ -93,7 +103,10 @@ conf.manager_default = Object.assign({}, conf.server_default, {
     no_usage_stats: false,
     request_stats: true,
     logs: 1000,
+    logs_settings: {},
     har_limit: 1024,
+    debug: 'none',
+    lpm_auth: 'none',
     ports_limit: 10000,
     ui_ws: true,
     reverse_lookup_dns: false,
@@ -104,19 +117,31 @@ conf.manager_default = Object.assign({}, conf.server_default, {
     cluster: true,
     read_only: false,
     zagent: false,
+    av_server: false,
+    reseller: false,
     sync_config: false,
     sync_zones: true,
     sync_stats: true,
     cn: false,
     api_body_limit: '2mb',
+    api_parameter_limit: 10000,
+    zone_auth_passthru: false,
+    sanitize_rules: false,
+    no_sanitize_rules: false,
 });
 delete conf.manager_default.port;
+
 conf.log_levels = {
+    system: -1,
     error: 0,
     warn: 1,
     notice: 2,
     info: 3,
     debug: 4,
 };
+conf.mgr_proxy_shared_fields = ['debug', 'lpm_auth'];
+
+if (process.env.AGENT_NUM)
+    Object.assign(conf.manager_default, cloud_default);
 
 Object.assign(module.exports, conf);

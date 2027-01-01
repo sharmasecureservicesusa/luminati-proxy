@@ -1,5 +1,5 @@
 // LICENSE_CODE ZON
-'use strict'; /*zlint node*/
+'use strict'; /*jslint node:true,es9:true*/
 require('./config.js');
 const cluster = require('cluster');
 const cluster_ipc = require('./cluster_ipc.js');
@@ -8,20 +8,93 @@ const date = require('./date.js');
 const etask = require('./etask.js');
 const file = require('./file.js');
 const queue = require('./queue.js');
+const sprintf = require('./sprintf.js');
 const zerr = require('./zerr.js');
 const zutil = require('./util.js');
 const env = process.env, ef = etask.ef, ms = date.ms;
 const E = exports;
 const interval = 10*ms.SEC, counter_factor = ms.SEC/interval;
 const max_age = 30*ms.SEC, level_eco_dispose = ms.HOUR;
+const worker_timeout = +env.ZCOUNTER_WORKER_TIMEOUT||5*ms.MIN;
+const global_only_worlds = new Set();
+
+// lazy loading to ensure modules are installed
+let vcounter, zcounter_to_vcounter;
+const get_vcounter = (metric_name, extra_labels)=>{
+    if (!vcounter || !metric_name || typeof metric_name !== 'string')
+        return;
+    const metric_key = extra_labels
+        ? metric_name + JSON.stringify(extra_labels)
+        : metric_name;
+    let vmetric = zcounter_to_vcounter.get(metric_key);
+    if (vmetric !== undefined)
+        return vmetric;
+    const params = E.get_vcounter_params(
+        metric_name,
+        extra_labels
+    );
+    if (!params)
+        return;
+    const [vname, labels, glob] = params;
+    try {
+        vmetric = glob
+            ? vcounter.glob(vname, labels)
+            : vcounter.metric(vname, labels);
+        zcounter_to_vcounter.set(metric_key, vmetric);
+        return vmetric;
+    } catch{
+        zcounter_to_vcounter.set(metric_key, null);
+    }
+};
+
+E.get_vcounter_params = (metric_name, extra_labels = {})=>{
+    metric_name = get_absolute_path(metric_name);
+    let labels = {}, glob = false;
+    const parts = metric_name.split('.');
+    const world = parts.shift();
+    if (world === 'lum')
+    {
+        glob = true;
+        const [customer, zone, app] = parts.splice(0, 3);
+        labels = {
+            ...labels,
+            world,
+            customer,
+            zone,
+            app,
+            zname: metric_name,
+        };
+    }
+    else
+    {
+        const [instance, app] = parts.splice(0, 2);
+        if (instance === 'glob')
+            glob = true;
+        else if (instance !== conf.hostname)
+        {
+            glob = true;
+            labels.ext = instance;
+        }
+        labels = {
+            ...labels,
+            world,
+            app,
+            zname: metric_name,
+        };
+    }
+    const vname = parts.join('.') || 'zcounter';
+    labels = {...extra_labels, ...labels};
+    labels.job = 'zcounter';
+    return [vname, labels, glob];
+};
 
 E.enable_submit = when=>{
     E.enable_submit = ()=>{
-        if (process.env.IS_MOCHA)
+        if (env.IS_MOCHA)
             return;
         zerr.warn('zcounter.enable_submit() was already called: ignoring.');
     };
-    if (+process.env.ZCOUNTER_DROP)
+    if (+env.ZCOUNTER_DROP)
         when = false;
     switch (when)
     {
@@ -37,9 +110,13 @@ E.enable_submit = when=>{
     zerr.warn(`zcounter is disabled`);
 };
 
-let to_valid_ids = {};
-E.to_valid_id = id=>to_valid_ids[id]||
-    (to_valid_ids[id]=id.toLowerCase().replace(/[^a-z0-9_]/g, '_'));
+const to_valid_ids = new Map();
+E.to_valid_id = id=>{
+    let v = to_valid_ids.get(id);
+    if (!v)
+        to_valid_ids.set(id, v = id.toLowerCase().replace(/[^a-z0-9_]/g, '_'));
+    return v;
+};
 
 // XXX vladislavl: convert to Map all structure
 let type = {sum: new Map(), avg: {}, sum_mono: {}, avg_level: {},
@@ -57,12 +134,12 @@ function report_invalid_val(name, value){
 }
 
 // monotonic counters: http req/sec, bytes/sec
-E.inc = (name, inc=1, agg_srv='sum')=>{
+E.inc = (name, inc=1, agg_srv='sum', agg_tm='avg0')=>{
     if (!Number.isFinite(inc))
         return void report_invalid_val(name, inc);
     let _type = type.sum, entry = _type.get(name);
     if (!entry)
-        _type.set(name, entry = {v: 0, agg_srv, agg_tm: 'avg0'});
+        _type.set(name, entry = {v: 0, agg_srv, agg_tm});
     entry.v += inc;
 };
 
@@ -114,12 +191,12 @@ E.inc_level_eco = (name, inc=1, agg_mas='avg', agg_srv='avg')=>{
 
 // current in-progress counter read from elsewhere, or absolute value such
 // as %cpu or %disk usage
-E.set_level = (name, value, agg_mas='avg', agg_srv='avg')=>{
+E.set_level = (name, value, agg_mas='avg', agg_srv='avg', agg_tm='avg')=>{
     if (!Number.isFinite(value))
         return void report_invalid_val(name, value);
     let _type = type[agg_mas+'_level'], entry = _type[name];
     if (!entry)
-        entry = _type[name] = {v: 0, agg_srv};
+        entry = _type[name] = {v: 0, agg_srv, agg_tm};
     entry.v = value;
 };
 
@@ -157,12 +234,12 @@ E.max = (name, value, agg_srv='max', agg_tm='max')=>{
         entry.v = value;
 };
 
-E.min = (name, value, agg_srv='min')=>{
+E.min = (name, value, agg_srv='min', agg_tm='min')=>{
     if (!Number.isFinite(value))
         return void report_invalid_val(name, value);
     let _type = type.min_level, entry = _type[name];
     if (!entry)
-        entry = _type[name] = {v: value, agg_srv, agg_tm: 'min'};
+        entry = _type[name] = {v: value, agg_srv, agg_tm};
     if (entry.v>value)
         entry.v = value;
 };
@@ -187,8 +264,8 @@ E.ext_minc = (server, name, value, agg_srv)=>
     E.minc(server+'/'+name, value, agg_srv);
 E.ext_inc_level = (server, name, inc, agg_mas, agg_srv)=>
     E.inc_level(server+'/'+name, inc, agg_mas, agg_srv);
-E.ext_set_level = (server, name, value, agg_mas, agg_srv)=>
-    E.set_level(server+'/'+name, value, agg_mas, agg_srv);
+E.ext_set_level = (server, name, value, agg_mas, agg_srv, agg_tm)=>
+    E.set_level(server+'/'+name, value, agg_mas, agg_srv, agg_tm);
 E.ext_avg = (server, name, value, agg_srv)=>
     E.avg(server+'/'+name, value, agg_srv);
 E.ext_avgw = (server, name, value, weight, agg_srv)=>
@@ -207,7 +284,9 @@ E.group_max = (name, value, agg_srv)=>E.max(name, value, agg_srv, 'avg');
 E.group_set_level = E.set_level;
 if (env.ZCOUNTER_GROUP!==undefined)
 {
-    let groups = ['', '_g_'+env.ZCOUNTER_GROUP];
+    let groups = [''];
+    if (env.ZCOUNTER_GROUP!='')
+        groups.push('_g_'+env.ZCOUNTER_GROUP);
     if (env.AGENT_DC)
         groups.push('_g_'+env.AGENT_COUNTRY+'_'+env.AGENT_DC);
     E.group_inc = (name, inc, agg_srv)=>groups.forEach(g=>
@@ -215,21 +294,30 @@ if (env.ZCOUNTER_GROUP!==undefined)
     E.group_avg = (name, value, agg_srv)=>groups.forEach(g=>
         E.avg('glob/'+name+g, value, agg_srv));
     E.group_max = (name, value, agg_srv)=>groups.forEach(g=>
-        E.avg('glob/'+name+g, value, agg_srv));
+        E.max('glob/'+name+g, value, agg_srv, 'avg'));
     E.group_set_level = (name, value, agg_mas, agg_srv)=>groups.forEach(g=>
         E.set_level('glob/'+name+g, value, agg_mas, agg_srv));
 }
 
-E.glob_inc = (name, inc, agg_srv)=>E.inc('glob/'+name, inc, agg_srv);
+E.glob_inc = (name, inc, agg_srv, agg_tm)=>
+    E.inc('glob/'+name, inc, agg_srv, agg_tm);
+E.glob_minc = (name, value, agg_srv)=>
+    E.minc('glob/'+name, value, agg_srv);
 E.glob_inc_level = (name, inc, agg_mas, agg_srv)=>
     E.inc_level('glob/'+name, inc, agg_mas, agg_srv);
-E.glob_avg = (name, value, agg_srv)=>E.avg('glob/'+name, value, agg_srv);
-E.glob_max = (name, value, agg_srv)=>E.max('glob/'+name, value, agg_srv);
-E.glob_min = (name, value, agg_srv)=>E.min('glob/'+name, value, agg_srv);
-E.glob_set_level = (name, value, agg_mas, agg_srv)=>
-    E.set_level('glob/'+name, value, agg_mas, agg_srv);
+E.glob_avg = (name, value, agg_srv)=>
+    E.avg('glob/'+name, value, agg_srv);
+E.glob_max = (name, value, agg_srv, agg_tm)=>
+    E.max('glob/'+name, value, agg_srv, agg_tm);
+E.glob_min = (name, value, agg_srv, agg_tm)=>
+    E.min('glob/'+name, value, agg_srv, agg_tm);
+E.glob_set_level = (name, value, agg_mas, agg_srv, agg_tm)=>
+    E.set_level('glob/'+name, value, agg_mas, agg_srv, agg_tm);
+E.glob_set_level_eco = (name, value, agg_mas, agg_srv, agg_tm)=>
+    E.set_level_eco('glob/'+name, value, agg_mas, agg_srv, agg_tm);
 
 E.del = name=>{
+    get_vcounter(name)?.reset();
     if (reported_names[name])
     {
         delete reported_names[name];
@@ -287,6 +375,13 @@ function mas_agg_counters(worker_counters){
 }
 
 E.on_send = [];
+// monitoring sprintf format cache size growing with formats built at runtime,
+// e.g. zerr(`${name} %s`, v)
+E.on_send.push(()=>{
+    E.glob_set_level('sprintf_cache_n', sprintf.cache_n, 'max', 'avg');
+    E.glob_set_level('sprintf_cache_n_max', sprintf.cache_n, 'max', 'max',
+        'max');
+});
 
 const eco_ts = {};
 
@@ -295,7 +390,7 @@ let loc_get_counters = update_prev=>etask(function*zcounter_loc_get_counters(){
     if (update_prev)
     {
         for (let fn of E.on_send)
-            try { yield fn(); } catch(e){ ef(e); }
+            try { yield fn(); } catch(e){ ef(e, this); }
         // base gauge for 'sum_mono' kind should be reset so that next
         // measurement will be relative to the current value
         let mono = {sum_mono: {}, sum_mono_eco: {}};
@@ -357,10 +452,10 @@ let loc_get_counters = update_prev=>etask(function*zcounter_loc_get_counters(){
 
 let mas_get_counters = update_prev=>etask(function*zcounter_mas_get_counters(){
     update_prev = update_prev||false;
-    let a = cluster_ipc.call_all_workers('get_zcounters', update_prev)
-    .concat(yield loc_get_counters(update_prev));
-    let counters = yield etask.all({allow_fail: true}, a);
-    return mas_agg_counters(counters.filter(v=>v && !etask.is_err(v)));
+    let a = cluster_ipc.call_all_workers('get_zcounters', update_prev,
+        worker_timeout).concat(yield loc_get_counters(update_prev));
+    let counters = yield etask.all(a.map(etask.try_catch));
+    return mas_agg_counters(counters.filter(v=>v && !(v instanceof Error)));
 });
 
 E.get_names = _type=>type[_type] instanceof Map ?
@@ -390,6 +485,22 @@ function ws_format(metrics){
     return res;
 }
 
+const get_absolute_path = metric_key=>{
+    const prefix = `stats.${conf.hostname}.${conf.app}.`;
+    let path;
+    if (metric_key[0] === '.')
+        path = metric_key.slice(1).replace(/\//g, '.');
+    else
+    {
+        const parts = metric_key.split('/');
+        if (parts.length === 1)
+            path = `${prefix}${metric_key}`;
+        else
+            path = `stats.${parts[0]}.${conf.app}.${parts[1]}`;
+    }
+    return path;
+};
+
 function agg_mas_sum_fn(id, c){ return {v: c.v*counter_factor, w: undefined}; }
 function agg_mas_avg_fn(id, c){ return c; }
 function agg_mas_level_fn(id, c){
@@ -401,49 +512,89 @@ const agg_mas_fn = {sum: agg_mas_sum_fn, sum_mono: agg_mas_sum_fn,
     min_level: agg_mas_level_fn, avg_level_eco: agg_mas_level_fn,
     sum_level_eco: agg_mas_level_fn, sum_mono_eco: agg_mas_sum_fn};
 
-let prepare = ()=>etask(function*zcounter_prepare(){
-    let get_counters_fn = Object.keys(cluster.workers).length
+const prepare = ()=>etask(function*(){
+    const get_counters_fn = cluster.isMaster
         ? mas_get_counters : loc_get_counters;
-    let counters = yield get_counters_fn(true);
-    let prefix = `stats.${conf.hostname}.${conf.app}.`;
-    let res = {lum: [], stats: []};
-    for (let t in agg_mas_fn)
+    const counters = yield get_counters_fn(true);
+    const res = {lum: [], stats: []};
+    for (const agg_type in agg_mas_fn)
     {
-        let _type = counters[t];
-        let agg_fn = agg_mas_fn[t];
-        for (let key in _type)
+        const _type = counters[agg_type];
+        const agg_fn = agg_mas_fn[agg_type];
+        for (const key in _type)
         {
-            let world = 'stats';
-            let c = _type[key], agg = agg_fn(key, c);
-            let path;
-            if (key[0]=='.')
+            const path = get_absolute_path(key);
+            const world = path.slice(0, path.indexOf('.'));
+            const c = _type[key], agg = agg_fn(key, c);
+            if (!global_only_worlds.has(world) || path.includes('.glob.'))
             {
-                path = key.slice(1).replace(/\//g, '.');
-                if (path.startsWith('lum.'))
-                    world = 'lum';
+                res[world].push({path, v: agg.v, w: agg.w,
+                    agg_srv: c.agg_srv, agg_tm: c.agg_tm});
             }
-            else
+            if (!cluster.isMaster)
+                continue;
+            // temporary band-aid fix for faulty metrics from chrome
+            if (
+                conf.app === 'browser-chrome' &&
+                (
+                    path.startsWith('stats.browser') ||
+                    path.endsWith('ws_conn') ||
+                    path.includes('cdp_perf')
+                )
+            )
             {
-                let parts = key.split('/');
-                if (parts.length==1)
-                    path = prefix+key;
-                else
-                    path = `stats.${parts[0]}.${conf.app}.${parts[1]}`;
+                continue;
             }
-            res[world].push({path, v: agg.v, w: agg.w,
-                agg_srv: c.agg_srv, agg_tm: c.agg_tm});
+            switch (agg_fn)
+            {
+            case agg_mas_sum_fn: {
+                const vmetric = get_vcounter(key);
+                if (vmetric)
+                {
+                    vmetric.value = (vmetric.value || 0) + c.v;
+                    vmetric.update('inc', 'none', 'sum');
+                }
+                break;
+            }
+            case agg_mas_level_fn: {
+                const vmetric = get_vcounter(key);
+                const vtype = {
+                    avg: 'level',
+                    max: 'max',
+                    min: 'min',
+                }[c.agg_tm] || 'level';
+                if (vmetric)
+                {
+                    vmetric.value = agg.v;
+                    vmetric.update(vtype, 'none', c.agg_srv);
+                }
+                break;
+            }
+            case agg_mas_avg_fn: {
+                const total = get_vcounter(key, {type: 'ztotal'});
+                const count = get_vcounter(key, {type: 'zcount'});
+                if (total && count)
+                {
+                    total.value = (total.value || 0) + c.v;
+                    count.value = (count.value || 0) + c.w;
+                    total.update('ztotal', 'none', 'sum');
+                    count.update('zcount', 'none', 'sum');
+                }
+                break;
+            }
+            }
         }
     }
     return res;
 });
 
-let get_agg_counters = ()=>etask(function*zcounter_get_agg_counters(){
+const get_agg_counters = ()=>etask(function*zcounter_get_agg_counters(){
     if (cluster.isMaster)
         return yield mas_get_counters();
     return yield cluster_ipc.call_master('get_zcounters');
 });
 
-let handler_get = (req, res)=>etask(function*zcounter_handler_get(){
+const handler_get = (req, res)=>etask(function*zcounter_handler_get(){
     let counters = yield get_agg_counters();
     if (req.url.match(/^\/procinfo\/zcounter(\/|)$/))
         return void res.json({counters});
@@ -497,7 +648,7 @@ function ws_client(world, url){
         let zws = require('./ws.js');
         const label = url.split(':')[1].replace(/^\/\//, '');
         ws = new zws.Client(url, {label: `zcounter-${label}`,
-            retry_interval: 3*ms.SEC});
+            retry_interval: +process.env.LXC ? 5*ms.MIN : 3*ms.SEC});
         all_conns.set(url, {ws, worlds: [world]});
     }
     let conns = ws_conn[world];
@@ -516,42 +667,120 @@ function ws_client(world, url){
     return ws;
 }
 
+let lazy_conns = {lum: [], stats: []};
+class Lazy_ws_client {
+    constructor(world, url){
+        zerr.notice(`Opening lazy zcounter conn to ${url}`);
+        this.world = world;
+        this.url = url;
+    }
+    connect(){
+        let _this = this;
+        return etask(function*(){
+            _this.ws = ws_client(_this.world, _this.url);
+            if (_this.ws.connected)
+                return _this.ws;
+            let task = etask.sleep(10*ms.SEC);
+            _this.ws.on('connected', task.continue_fn());
+            yield task;
+            return _this.ws;
+        });
+    }
+}
+let lazy_ws_client = (world, url)=>{
+    let client = new Lazy_ws_client(world, url);
+    lazy_conns[world].push(client);
+};
+
+let parse_url_env = urls_env=>{
+    if (!urls_env)
+        return [null, null];
+    let parts = (urls_env || '').split(';');
+    return [parts[0], parts[1]];
+};
+let ws_clients_urls = (urls, lxc, port)=>{
+    let base, stats, log;
+    [base, log] = parse_url_env(urls.base_old || urls.base);
+    [stats, log] = parse_url_env(urls.stats);
+    if (!log)
+        log = urls.log;
+    if (!base || !stats)
+    {
+        base = `ws://zs-graphite.brdtnet.com:${port}`;
+        stats = `ws://zs-graphite-stats.brdtnet.com:${port}`;
+        log = `ws://zs-graphite-log.brdtnet.com:${port}`;
+    }
+    if (lxc)
+        log = null;
+    return [base, stats, log];
+};
+let create_ws_clients = ({production, port, lazy, lxc, urls})=>{
+    let create_client = lazy ? lazy_ws_client : ws_client;
+    if (!production)
+    {
+        create_client('lum', `ws://localhost:${port}`);
+        create_client('stats', `ws://localhost:${port}`);
+        return;
+    }
+    let [base, stats, log] = ws_clients_urls(urls, lxc, port);
+    create_client('lum', base);
+    create_client('stats', stats);
+    if (log)
+    {
+        create_client('lum', log);
+        create_client('stats', log);
+    }
+};
+
+E.send_metrics = ()=>etask(_send_metrics);
+function*_send_metrics(){
+    this.on && this.on('uncaught', e=>zerr.e2s(e));
+    let data = yield prepare();
+    for (let world of ['lum', 'stats'])
+    {
+        if (!data[world].length)
+            continue;
+        if (lazy_conns[world].length)
+        {
+            let tasks = lazy_conns[world].map(x=>x.connect());
+            lazy_conns[world] = [];
+            yield etask.all(tasks);
+        }
+        ws_queue[world].put(data[world], max_age);
+    }
+}
+
 function run(){
+    if (!vcounter)
+    {
+        try {
+            const {LRUCache} = require('lru-cache');
+            zcounter_to_vcounter = new LRUCache({max: 10000});
+            vcounter = require('./vcounter.js');
+            vcounter.enable();
+        } catch{}
+    }
     init();
     if (cluster.isWorker)
         return;
-    let port = env.ZCOUNTER_PORT||3374;
-    if (env.NODE_ENV!='production')
-    {
-        ws_client('lum', `ws://localhost:${port}`);
-        ws_client('stats', `ws://localhost:${port}`);
-    }
-    else if (env.ZCOUNTER_STATS_URL && env.ZCOUNTER_LUM_URL)
-    {
-        env.ZCOUNTER_STATS_URL.split(';').forEach(x=>ws_client('stats', x));
-        env.ZCOUNTER_LUM_URL.split(';').forEach(x=>ws_client('lum', x));
-    }
-    else
-    {
-        let lum = ['zs-graphite.luminati.io', 'zs-graphite-log.luminati.io'];
-        let stats = ['zs-graphite.luminati.io', 'zs-graphite-log.luminati.io',
-            'zs-graphite-stats.luminati.io'];
-        if (+env.LXC)
-        {
-            lum = ['zs-graphite.luminati.io'];
-            stats = [...lum, 'zs-graphite-stats.luminati.io'];
-        }
-        lum.forEach(h=>ws_client('lum', `ws://${h}:${port}`));
-        stats.forEach(h=>ws_client('stats', `ws://${h}:${port}`));
-    }
-    etask.interval({ms: interval, mode: 'smart'}, function*zcounter_run(){
-        let data = yield prepare();
-        for (let world of ['lum', 'stats'])
-        {
-            if (data[world].length)
-                ws_queue[world].put(data[world], max_age);
-        }
+    create_ws_clients({
+        production: env.NODE_ENV == 'production',
+        port: +env.ZCOUNTER_PORT||3374,
+        lazy: +env.ZCOUNTER_LAZY_CONNECT,
+        lxc: +env.LXC,
+        urls: {
+            base: env.ZCOUNTER_URL,
+            // XXX. Remove ZCOUNTER_LUM_URL
+            base_old: env.ZCOUNTER_LUM_URL,
+            stats: env.ZCOUNTER_STATS_URL,
+            log: env.ZCOUNTER_LOG_URL,
+        },
     });
+    if (env.ZCOUNTER_LUM_GLOB_ONLY)
+        global_only_worlds.add('lum');
+    if (env.ZCOUNTER_STATS_GLOB_ONLY)
+        global_only_worlds.add('stats');
+    etask.interval(interval, _send_metrics);
 }
 
 E.submit_raw = (data, ttl)=>{
@@ -574,7 +803,7 @@ E.submit_raw = (data, ttl)=>{
 E.flush = ()=>etask(function*zcounter_flush(){
     if (cluster.isWorker)
         zerr.zexit('zcounter.flush must be called from the master');
-    const dir = env.ZCOUNTER_DIR||'/run/shm/zcounter';
+    const dir = env.ZCOUNTER_DIR||(env.SHM_PATH||'/run/shm')+'/zcounter';
     let data = yield prepare();
     for (let world of ['lum', 'stats'])
     {
@@ -594,10 +823,14 @@ E.flush = ()=>etask(function*zcounter_flush(){
                 JSON.stringify({world, metrics: entry.item}));
         }
     }
+    if (vcounter)
+        yield vcounter.flush();
 });
 
-let agent_conf;
+let agent_conf, agent_num = +env.AGENT_NUM;
 E.is_debug = title=>{
+    if (!agent_num)
+        return;
     if (!agent_conf)
     {
         let system_db = require('../system/db/db.js');
@@ -606,15 +839,18 @@ E.is_debug = title=>{
     let debug = agent_conf.debug_zcounter;
     let v = debug && debug[title];
     if (typeof v=='object')
-        return v.includes(+env.AGENT_NUM);
+        return v.includes(agent_num);
     return !!v;
 };
 
-function test_reset(){
+/**
+ * Deletes all current metrics
+ */
+E.reset = ()=>{
     type = {sum: new Map(), avg: {}, sum_mono: {}, avg_level: {},
         sum_level: {}, max_level: {}, min_level: {}, avg_level_eco: {},
         sum_level_eco: {}, sum_mono_eco: {}};
-}
+};
 
 E.t = {loc_get_counters, get_agg_counters, _get, prepare, ws_client,
-    test_reset, all_conns, ws_conn};
+    test_reset: E.reset, all_conns, ws_conn};
